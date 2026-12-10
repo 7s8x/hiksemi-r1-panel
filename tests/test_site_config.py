@@ -15,6 +15,17 @@ import r1_doctor as doctor
 
 
 class SiteConfigTests(unittest.TestCase):
+    def test_optional_nominal_memory_capacity(self):
+        with TemporaryDirectory() as directory:
+            file = Path(directory) / "site.json"
+            for nominal in (None, 4, 8, 12, 16, 24):
+                file.write_text(json.dumps({"nominal_memory_gib": nominal}))
+                self.assertEqual(load_site(file).nominal_memory_gib, nominal)
+            for value in (False, 0, -4, "8", 8.5, 10001):
+                file.write_text(json.dumps({"nominal_memory_gib": value}))
+                with self.assertRaises(ValueError):
+                    load_site(file)
+
     def test_zero_to_four_expected_bays(self):
         with TemporaryDirectory() as directory:
             file = Path(directory) / "site.json"
