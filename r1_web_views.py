@@ -77,7 +77,9 @@ def information_values(data: dict) -> dict:
     total = _number(data.get("mem_total"), 0, 10000)
     used = _number(data.get("mem_used"), 0, 10000)
     used_text = f"{used:.1f}" if used is not None else "--"
-    total_text = f"{total:.0f}" if total is not None else "--"
+    # Keep the deployed nominal 16 GiB display, while usage uses actual MemTotal.
+    display_total = 16 if total is not None and 15 <= total < 16 else total
+    total_text = f"{display_total:.0f}" if display_total is not None else "--"
     memory_digits = len(used_text) + len(total_text)
     values.update(CPU_MODEL=data.get("cpu_model") or "CPU",
                   CPU_ARC=round(364 * usage / 100) if usage is not None else 0,

@@ -263,7 +263,7 @@ class WebDomTests(unittest.TestCase):
         self.assertEqual(len(memory), 1)
         self.assertEqual(memory.text, '--')
         suffix = memory[0]
-        self.assertEqual(suffix.text, ' / 15 GiB')
+        self.assertEqual(suffix.text, ' / 16 GiB')
         self.assertLess(int(suffix.get('font-size')), int(memory.get('font-size')))
         for attr in ('y', 'dy', 'dominant-baseline', 'baseline-shift'):
             self.assertIsNone(suffix.get(attr))
