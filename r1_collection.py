@@ -12,6 +12,7 @@ import threading
 import time
 
 from r1_site_config import SITE
+from r1_command_metrics import ACTIVE_METRICS, CommandMetrics
 from r1_snapshot import empty_display, FAST_FIELDS
 from r1_vm_status import clean_name, monitor_config, valid_vm_id, vm_inventory
 
@@ -153,14 +154,13 @@ def collect_fast():
     total, used = panel.memory()
     uptime = panel.uptime()
     nvme_temp = panel.temp_for_hwmon('nvme', sample=sensors)
-    rows = [(label, panel.bay_identity(label, disk),
+    rows = [(panel.bay_identity(label, disk),
              panel.drive_temperature(disk, sample=sensors) if disk else None) for label, disk in disks]
     data = {'cpu': panel.temp_for_hwmon('coretemp', sample=sensors), 'cpu_usage': panel.cpu_usage(),
-            'mem_total': total, 'mem_used': used, 'uptime': uptime, 'nvme': nvme_temp,
-            'storage': [(panel.nvme_identity(), nvme_temp)] + [(i, t) for _, i, t in rows],
-            'drives': [(label, t) for label, _, t in rows], 'fans': panel.fan_readings(sample=sensors),
-            'storage_models': panel.drive_models(disks), 'bay_states': states,
-            'fan_basis': sensors.temperatures(disks, states)}
+            'mem_total': total, 'mem_used': used, 'uptime': uptime,
+            'storage': [(panel.nvme_identity(), nvme_temp)] + rows,
+            'fans': panel.fan_readings(sample=sensors),
+            'bay_states': states}
     # Normalize once so in-memory generations compare exactly like JSON generations.
     return data, json.loads(json.dumps(token)), tuple(disks)
 
@@ -173,9 +173,8 @@ def collect_slow(key, disks):
             raise RuntimeError('VM inventory unavailable')
         return {'vms': list(inventory.items()), 'inventory': True, 'names': names}
     if key == 'identity':
-        from r1_host_sampling import system_identity
-        version, cpu = system_identity()
-        return {'pve_version': version, 'cpu_model': cpu}
+        from r1_host_sampling import cpu_identity
+        return {'cpu_model': cpu_identity()}
     from r1_storage_queries import nvme_capacity, bay_capacities
     if key == 'nvme':
         return {'capacity': [nvme_capacity()]}
@@ -194,6 +193,7 @@ class Collector:
         self.clock, self.fast, self.slow = clock, fast, slow
         self.boot = boot_id() if boot is None else boot
         self.lock = threading.Lock()
+        self.schedule_changed = threading.Condition(self.lock)
         self.stop_event = threading.Event()
         self.groups = {}
         self.generation = None
@@ -207,8 +207,9 @@ class Collector:
         now = self.clock()
         try:
             data, generation, disks = self.fast()
-            with self.lock:
-                if self.fast_ready and generation != self.generation:
+            with self.schedule_changed:
+                changed = not self.fast_ready or generation != self.generation
+                if self.fast_ready and changed:
                     for key in ('nvme', 'dsm'):
                         self.groups.pop(key, None)
                         self.due[key] = min(self.due[key], now + 10)
@@ -216,6 +217,8 @@ class Collector:
                 self.fast_ready = True
                 self.groups['fast'] = {'valid': True, 'at': self.clock(), 'interval': self.intervals['fast'],
                                        'generation': generation, 'data': data}
+                if changed:
+                    self.schedule_changed.notify()
         except Exception:
             with self.lock:
                 self.groups['fast'] = {'valid': False, 'at': now, 'interval': self.intervals['fast'], 'data': {}}
@@ -267,11 +270,26 @@ class Collector:
         os.chmod(temporary, 0o600)
         os.replace(temporary, path)
 
+    def _wait_for_slow_task(self, report_at):
+        with self.schedule_changed:
+            # Recheck under the same lock used to change deadlines and notify.
+            deadline = min(report_at, *self.due.values()) if self.fast_ready else report_at
+            delay = deadline - self.clock()
+            if delay > 0 and not self.stop_event.is_set():
+                self.schedule_changed.wait(delay)
+
     def run(self, path=SNAPSHOT):
         def worker():
-            while not self.stop_event.is_set():
-                if not self.slow_once():
-                    self.stop_event.wait(0.2)
+            metrics = CommandMetrics(clock=self.clock)
+            token = ACTIVE_METRICS.set(metrics)
+            try:
+                while not self.stop_event.is_set():
+                    metrics.flush()
+                    if not self.slow_once():
+                        self._wait_for_slow_task(metrics.next_report)
+            finally:
+                ACTIVE_METRICS.reset(token)
+                metrics.flush(final=True)
         thread = threading.Thread(target=worker, daemon=True, name='r1-slow-collector')
         thread.start()
         try:
@@ -282,6 +300,8 @@ class Collector:
                 self.stop_event.wait(max(0, self.intervals['fast'] - (self.clock() - start)))
         finally:
             self.stop_event.set()
+            with self.schedule_changed:
+                self.schedule_changed.notify()
             thread.join(timeout=1)
 
 

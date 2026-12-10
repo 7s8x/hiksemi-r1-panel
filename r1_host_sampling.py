@@ -243,7 +243,7 @@ def drive_models(disks: tuple) -> list[str]:
 
 
 def system_identity() -> tuple[str, str]:
-    """Return short, non-secret host labels for the public Web headers."""
+    """Return the legacy diagnostic labels on explicit calls."""
     try:
         result = subprocess.run(["pveversion"], capture_output=True, text=True,
                                 check=True, timeout=3)
@@ -251,6 +251,11 @@ def system_identity() -> tuple[str, str]:
     except (OSError, subprocess.SubprocessError):
         version = None
     pve = "PROXMOX VE " + (version.group(1) if version else "--")
+    return pve, cpu_identity()
+
+
+def cpu_identity() -> str:
+    """Return the CPU model and topology without starting a subprocess."""
     try:
         cpuinfo = Path("/proc/cpuinfo").read_text(encoding="utf-8")
     except OSError:
@@ -261,4 +266,4 @@ def system_identity() -> tuple[str, str]:
     label = label[:18].rstrip()
     threads = os.cpu_count()
     detail = f" · {cores.group(1)}C / {threads}T" if cores and threads else ""
-    return pve, label + detail
+    return label + detail

@@ -62,7 +62,8 @@ class WebTests(unittest.TestCase):
                               (("4TB", "HDD", "SECRET-DISK"), 35)],
                   "storage_usage": [6, 87],
                   "storage_capacity": [(60_000_000_000, 940_000_000_000, 6), None],
-                  "fan_basis": (65, 39, 4), "vms": [("VM 100", "RUNNING"), ("VM 111", "RUNNING")],
+                  "fan_basis": (65, 39, 4), "storage_models": ["old model"],
+                  "pve_version": "old version", "vms": [("VM 100", "RUNNING"), ("VM 111", "RUNNING")],
                   "ip": "PRIVATE", "generation": "SECRET"}
         with (patch("r1_web.read_snapshot", return_value=source),
               patch("r1_web.panel_repo.discover_drives", side_effect=AssertionError("duplicate collection")),
@@ -72,7 +73,9 @@ class WebTests(unittest.TestCase):
         self.assertEqual([identity[2] for identity, _ in data["storage"]], ["****", "****"])
         self.assertEqual(data["storage_usage"], [6, 87])
         self.assertEqual(data["storage_capacity"][0], (60_000_000_000, 940_000_000_000, 6))
-        self.assertEqual(data["fan_basis"], (65, 39, 4))
+        self.assertNotIn("fan_basis", data)
+        self.assertNotIn("storage_models", data)
+        self.assertNotIn("pve_version", data)
         self.assertEqual(data["vms"], [("VM 100", "RUNNING"), ("VM 111", "RUNNING")])
         self.assertNotIn("SECRET", json.dumps(data))
         self.assertNotIn("secret disk label", json.dumps(data))
