@@ -5,6 +5,7 @@ import threading
 import tempfile
 from pathlib import Path
 from concurrent.futures import ThreadPoolExecutor
+from dataclasses import replace
 from http.server import ThreadingHTTPServer
 from urllib.request import Request, urlopen
 from urllib.error import HTTPError
@@ -36,6 +37,22 @@ def canonical(root):
 
 
 class WebDomTests(unittest.TestCase):
+    def test_nominal_memory_matches_svg_and_dom_without_changing_usage(self):
+        from r1_site_config import SiteConfig
+
+        for total, nominal, display in ((15.2, None, '15'), (15.2, 16, '16'),
+                                        (7.2, 8, '8'), (3.4, 4, '4'),
+                                        (15.2, 8, '15'), (None, 16, '--')):
+            with self.subTest(total=total, nominal=nominal), patch(
+                'r1_web_views.SITE', replace(SiteConfig(), nominal_memory_gib=nominal),
+            ):
+                data = {**demo_data(), 'mem_total': total, 'mem_used': 2.4 if total else None}
+                values = information_values(data)
+                self.assertEqual(values['MEM_TOTAL'], display)
+                self.assertEqual(values['MEM_USED'], '2.4' if total else '--')
+                self.assertEqual(canonical(ET.fromstring(render_information(data, theme='mocha'))),
+                                 canonical(applied('panel', values, 'mocha')))
+
     def test_information_header_keeps_only_larger_uptime_below_title(self):
         data = {**demo_data(), 'pve_version': 'PROXMOX VE 9.2.26',
                 'uptime': 3 * 86400 + 17 * 3600, 'clock': '12:13'}

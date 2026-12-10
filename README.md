@@ -82,6 +82,8 @@ install -m 0600 site.example.json /var/lib/r1-panel/site.json
 
 随后按实机设置 PVE 节点、0–64 台受监控 VM（按 `vmids` 顺序优先展示）、NVMe 存储源、SATA 控制器及 BAY 映射、`occupied_bays`。允许 0–4 块 SATA：有意空置的盘位不计为缺盘；配置为在位却丢失、出现未登记硬盘或传感器归属不明会触发保护。进程启动时读取配置，修改后须受保护重启相关服务。存储源必须确实属于所显示的 NVMe，不要把多盘存储池当作单盘用量。
 
+可选的 `nominal_memory_gib` 用于在 Web 与实体屏显示已确认的装机标称总量。可在现有 site.json 中设置整数，例如 4、8、12、16 或 24。省略或设为 `null` 时显示四舍五入后的系统可用总量。标称值低于系统报告值时沿用系统总量，采集缺失时显示 `--`。已用值仍按 `MemTotal − MemAvailable` 计算。
+
 在已有模块路径和校验值审核通过后，将其写入`/var/lib/r1-panel/driver.env`（权限0600），格式为两行`R1_IT87_MODULE=/绝对路径/it87.ko`与`R1_IT87_SHA256=审核后的64位摘要`；不要填示例路径或复制其他机器的模块。先将同一模块路径与校验值作为环境变量传给 `.venv/bin/python r1_doctor.py` 做只读预检；直接运行时不会自动执行 `driver.env`，systemd 则通过服务中的 `EnvironmentFile` 读取它。该命令不加载模块、不写 PWM/RGB，不替代现场验收。
 
 ### 3. 安装 systemd 服务
@@ -200,7 +202,7 @@ systemctl stop r1-web.service        # 只关 Web，前屏不受影响
 - 两路风扇转速读取与标准/静音双档曲线控制，全速模式 60 秒后回落到原档位
 - RGB 常亮 / 呼吸 / 彩虹 / 颜色，重启后总线重定位正常
 - Web 免登录脱敏双页、登录后管理、改密后旧会话失效
-- 当前源码的 242 项受防护离线测试（`.venv/bin/python -B run_offline_tests.py`），覆盖共享采集、虚拟机监控选择、数据失效、盘位映射、曲线降级及保存回退、Web 与渲染等逻辑；曲线编辑器异步交互另用 `node tests/test_curve_editor.cjs` 与 `node tests/test_rgb_controls.cjs` 验证；镜像按需取图与局部更新分别由 `node tests/test_mirror_polling.cjs`、`node tests/test_web_dom.cjs` 验证
+- 当前源码的 244 项受防护离线测试（`.venv/bin/python -B run_offline_tests.py`），覆盖共享采集、虚拟机监控选择、数据失效、盘位映射、曲线降级及保存回退、Web 与渲染等逻辑；曲线编辑器异步交互另用 `node tests/test_curve_editor.cjs` 与 `node tests/test_rgb_controls.cjs` 验证；镜像按需取图与局部更新分别由 `node tests/test_mirror_polling.cjs`、`node tests/test_web_dom.cjs` 验证
 
 ### 尚未验证
 

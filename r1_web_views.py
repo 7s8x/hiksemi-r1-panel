@@ -8,6 +8,7 @@ import re
 from xml.sax.saxutils import escape
 
 from r1_theme import theme_svg
+from r1_site_config import SITE
 # Explicit compatibility exports; callers may use these module attributes.
 from r1_host_sampling import (
     system_identity as system_identity,
@@ -77,6 +78,9 @@ def information_values(data: dict) -> dict:
     total = _number(data.get("mem_total"), 0, 10000)
     used = _number(data.get("mem_used"), 0, 10000)
     used_text = f"{used:.1f}" if used is not None else "--"
+    nominal = SITE.nominal_memory_gib
+    if nominal is not None and total is not None and nominal >= total:
+        total = nominal
     total_text = f"{total:.0f}" if total is not None else "--"
     memory_digits = len(used_text) + len(total_text)
     values.update(CPU_MODEL=data.get("cpu_model") or "CPU",

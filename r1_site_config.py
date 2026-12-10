@@ -14,6 +14,7 @@ class SiteConfig:
     controller: str = "0000:04:00.0"
     bay_ports: tuple[tuple[int, int], ...] = ((1, 4), (2, 3), (3, 2), (4, 1))
     occupied_bays: tuple[int, ...] = (1, 2, 3, 4)
+    nominal_memory_gib: int | None = None
 
 
 def load_site(path=None):
@@ -27,7 +28,9 @@ def load_site(path=None):
         raise ValueError("explicit site configuration is missing") from None
     except (OSError, ValueError):
         raise ValueError("site configuration cannot be read") from None
-    if not isinstance(record, dict) or set(record) - {"node", "vmids", "stores", "controller", "bay_ports", "occupied_bays"}:
+    if not isinstance(record, dict) or set(record) - {
+        "node", "vmids", "stores", "controller", "bay_ports", "occupied_bays", "nominal_memory_gib",
+    }:
         raise ValueError("invalid site configuration fields")
     defaults = SiteConfig()
     node = record.get("node", defaults.node)
@@ -36,6 +39,9 @@ def load_site(path=None):
     controller = record.get("controller", defaults.controller)
     ports = record.get("bay_ports", defaults.bay_ports)
     occupied = record.get("occupied_bays", defaults.occupied_bays)
+    nominal_memory = record.get("nominal_memory_gib")
+    if nominal_memory is not None and (type(nominal_memory) is not int or not 1 <= nominal_memory <= 10000):
+        raise ValueError("nominal_memory_gib must be an integer from 1 to 10000")
     def identifier(value):
         return isinstance(value, str) and re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,63}", value)
     if not identifier(node):
@@ -58,7 +64,8 @@ def load_site(path=None):
             len(set(occupied)) != len(occupied)):
         raise ValueError("invalid occupied bays")
     return SiteConfig(node, tuple(vmids), tuple(stores), controller,
-                      tuple(sorted(tuple(p) for p in ports)), tuple(sorted(occupied)))
+                      tuple(sorted(tuple(p) for p in ports)), tuple(sorted(occupied)),
+                      nominal_memory_gib=nominal_memory)
 
 
 SITE = load_site()
