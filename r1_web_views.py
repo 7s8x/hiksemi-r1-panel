@@ -8,7 +8,6 @@ import re
 from xml.sax.saxutils import escape
 
 from r1_theme import theme_svg
-from r1_site_config import SITE
 # Explicit compatibility exports; callers may use these module attributes.
 from r1_host_sampling import (
     system_identity as system_identity,
@@ -327,15 +326,6 @@ def fan_values(data: dict) -> dict:
                   RGB_STEADY_FG=active_fg if mode == 1 else idle_fg,
                   RGB_OFF_BUTTON_BG="#6bbfe5" if mode == 0 else idle_bg,
                   RGB_OFF_BUTTON_FG=active_fg if mode == 0 else idle_fg)
-    basis = data.get("fan_basis")
-    if not isinstance(basis, (tuple, list)) or len(basis) != 3:
-        basis = (None, None, 0)
-    cpu_temp, cpu_unit = _temperature(basis[0])
-    drive_temp, drive_unit = _temperature(basis[1] if basis[2] == len(SITE.occupied_bays) else None)
-    values.update(BASIS_CPU_TEMP=cpu_temp + cpu_unit,
-                  BASIS_CPU_COLOR="#f5ad75" if cpu_unit else "#f4b46f",
-                  BASIS_DRIVE_TEMP=drive_temp + drive_unit,
-                  BASIS_DRIVE_COLOR="#75c4dc" if drive_unit else "#f4b46f")
     return values
 
 

@@ -58,6 +58,29 @@ class CollectionTests(unittest.TestCase):
                 worker.join(2)
         self.assertFalse(worker.is_alive())
 
+    def test_slow_worker_waits_until_deadline_and_notifies_on_topology_change(self):
+        c = self.make_collector()
+        with patch.object(c.schedule_changed, 'wait') as wait, \
+             patch.object(c.schedule_changed, 'notify') as notify, patch('builtins.print'):
+            c._wait_for_slow_task(400)
+            wait.assert_called_once_with(300)
+            c.sample_fast()
+            notify.assert_called_once()
+            c._wait_for_slow_task(400)
+            self.assertEqual(wait.call_count, 1)
+            while c.slow_once():
+                pass
+            c._wait_for_slow_task(400)
+            self.assertEqual(wait.call_args.args, (5,))
+            c.sample_fast()
+            notify.assert_called_once()
+            self.generation = ['replacement']
+            c.sample_fast()
+            self.assertEqual(notify.call_count, 2)
+            c.stop_event.set()
+            c._wait_for_slow_task(400)
+            self.assertEqual(wait.call_count, 2)
+
     def test_generation_change_invalidates_capacity_and_discards_inflight_result(self):
         c = self.make_collector()
         c.sample_fast()
@@ -131,9 +154,15 @@ class CollectionTests(unittest.TestCase):
              patch.object(panel, 'temp_for_hwmon', return_value=45), \
              patch.object(panel, 'nvme_identity', return_value=('1TB', 'NVME', 'private')), \
              patch.object(panel, 'fan_readings', return_value=None), \
-             patch('r1_host_sampling.HwmonSample.temperatures', return_value=(45, None, 0)):
+             patch.object(panel, 'drive_models', side_effect=AssertionError('unused model queried')), \
+             patch('r1_host_sampling.HwmonSample.temperatures', side_effect=AssertionError('unused basis queried')):
             result, _, _ = shared.collect_fast()
         self.assertEqual(result['cpu_usage'], 28)
+        self.assertNotIn('storage_models', result)
+        self.assertNotIn('fan_basis', result)
+        self.assertNotIn('nvme', result)
+        self.assertNotIn('drives', result)
+        self.assertEqual(result['storage'], [(('1TB', 'NVME', 'private'), 45)])
 
     def test_rgb_polling_is_cached_but_control_readback_can_refresh(self):
         import r1_panel_repository as panel

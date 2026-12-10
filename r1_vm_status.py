@@ -2,6 +2,7 @@
 import json
 from pathlib import Path
 import subprocess
+from r1_command_metrics import run_command
 import unicodedata
 from r1_site_config import SITE
 
@@ -75,9 +76,10 @@ def selected_vmids(default):
 def vm_inventory(names=None):
     """Read local QEMU IDs and statuses in one call; None means query failure."""
     try:
-        result = subprocess.run(
+        result = run_command(
+            "pvesh_vm_inventory",
             ["pvesh", "get", f"/nodes/{SITE.node}/qemu", "--output-format", "json"],
-            capture_output=True, text=True, timeout=4, check=True,
+            timeout=4,
         )
         records = json.loads(result.stdout)
         if not isinstance(records, list):

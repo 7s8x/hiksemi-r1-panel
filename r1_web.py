@@ -299,9 +299,9 @@ def capture_frame(state: str) -> bytes:
 def public_snapshot(*, include_vm_names=False) -> dict:
     """Project only display fields; never expose the raw collector document."""
     source = read_snapshot()
-    allowed = ('cpu', 'cpu_usage', 'nvme', 'drives', 'storage_models', 'storage_usage',
-               'storage_capacity', 'bay_states', 'pve_version', 'cpu_model', 'mem_total',
-               'mem_used', 'uptime', 'fans', 'fan_basis', 'captured_at', 'freshness')
+    allowed = ('cpu', 'cpu_usage', 'storage_usage',
+               'storage_capacity', 'bay_states', 'cpu_model', 'mem_total',
+               'mem_used', 'uptime', 'fans', 'captured_at', 'freshness')
     data = {k: source[k] for k in allowed if k in source}
     data['storage'] = [((str(identity[0]), str(identity[1]), '****'), temp)
                        for identity, temp in source.get('storage', [])]

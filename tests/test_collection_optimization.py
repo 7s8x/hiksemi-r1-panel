@@ -4,6 +4,8 @@ import json
 import subprocess
 from types import SimpleNamespace
 import unittest
+from contextlib import redirect_stdout
+from io import StringIO
 from pathlib import Path
 from unittest.mock import patch
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -71,13 +73,79 @@ class CollectionOptimizationTests(unittest.TestCase):
             self.assertEqual(panel.screen_snapshot(), expected)
         read.assert_called_once_with()
 
-    def test_identity_scheduling_does_not_add_a_second_cache(self):
+    def test_identity_uses_only_cpu_label(self):
         import r1_collection as shared
-        with patch('r1_host_sampling.system_identity', side_effect=[
-                ('PROXMOX VE 9.1.1', 'CPU'), ('PROXMOX VE --', 'CPU')]) as read:
-            self.assertEqual(shared.collect_slow('identity', ())['pve_version'], 'PROXMOX VE 9.1.1')
-            self.assertEqual(shared.collect_slow('identity', ())['pve_version'], 'PROXMOX VE --')
+        with patch('subprocess.run', side_effect=AssertionError('identity started a process')), \
+             patch('r1_host_sampling.Path.read_text', return_value='model name : Intel(R) N100\ncpu cores : 4\n') as read, \
+             patch('r1_host_sampling.os.cpu_count', return_value=4):
+            for _ in range(2):
+                self.assertEqual(shared.collect_slow('identity', ()), {'cpu_model': 'Intel N100 · 4C / 4T'})
         self.assertEqual(read.call_count, 2)
+
+    def test_command_metrics_keep_failures_wall_and_measured_cpu_separate(self):
+        from r1_command_metrics import ACTIVE_METRICS, CommandMetrics, run_command
+        now = 0
+        metrics = CommandMetrics(clock=lambda: now)
+        runs = [SimpleNamespace(stdout="{}"), subprocess.CalledProcessError(1, "private"),
+                subprocess.TimeoutExpired("private", 4), FileNotFoundError("private")]
+
+        def execute(*args, **kwargs):
+            nonlocal now
+            now += 4
+            outcome = runs.pop(0)
+            if isinstance(outcome, Exception):
+                raise outcome
+            return outcome
+
+        token = ACTIVE_METRICS.set(metrics)
+        try:
+            with patch('subprocess.run', side_effect=execute), \
+                 patch('r1_command_metrics._child_cpu', side_effect=[0, 1, 1, 1.5, 1.5, 2.5, 2.5]):
+                run_command('vm', ['private'], timeout=4)
+                for error in (subprocess.CalledProcessError, subprocess.TimeoutExpired):
+                    with self.assertRaises(error):
+                        run_command('vm', ['private'], timeout=4)
+                with self.assertRaises(FileNotFoundError):
+                    run_command('storage', ['private'], timeout=4)
+        finally:
+            ACTIVE_METRICS.reset(token)
+
+        with redirect_stdout(StringIO()) as output:
+            metrics.flush()
+            self.assertEqual(output.getvalue(), '')
+            now = 300
+            metrics.flush()
+            metrics.flush(final=True)
+        line, = output.getvalue().splitlines()
+        self.assertNotIn('private', line)
+        report = json.loads(line.removeprefix('collect_commands='))
+        self.assertEqual(report['window_seconds'], 300)
+        self.assertEqual(report['commands']['vm'], {
+            'attempts': 3, 'failures': 2, 'failure_rate': 2 / 3,
+            'wall_seconds': 12, 'wall_mean_seconds': 4, 'wall_max_seconds': 4,
+            'cpu_seconds': 2.5, 'cpu_samples': 3,
+        })
+        self.assertIsNone(report['commands']['storage']['cpu_seconds'])
+        self.assertEqual(report['commands']['storage']['cpu_samples'], 0)
+
+    def test_old_fast_fields_are_ignored_without_invalidating_snapshot(self):
+        import r1_collection as shared
+        record = {'schema': 1, 'boot': 'test', 'published_at': 100, 'groups': {
+            'fast': {'valid': True, 'at': 100, 'interval': 5, 'data': {
+                'cpu': 48, 'storage_models': ['old model'], 'fan_basis': [50, 32, 4],
+                'nvme': 43, 'drives': [['BAY 1', 32]], 'storage': [[['1TB', 'NVME', 'private'], 43]]}},
+            'identity': {'valid': True, 'at': 100, 'interval': 300,
+                         'data': {'cpu_model': 'CPU', 'pve_version': 'legacy'}},
+        }}
+        data = shared.decode_snapshot(record, now=100, boot='test')
+        self.assertTrue(data['freshness']['valid'])
+        self.assertEqual(data['cpu'], 48)
+        self.assertEqual(data['cpu_model'], 'CPU')
+        self.assertNotIn('storage_models', data)
+        self.assertNotIn('fan_basis', data)
+        self.assertNotIn('nvme', data)
+        self.assertNotIn('drives', data)
+        self.assertEqual(data['storage'][0][1], 43)
 
     def test_decimal_device_size_labels_preserve_existing_rounding(self):
         from r1_host_sampling import _format_size
