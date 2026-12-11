@@ -15,14 +15,14 @@
     <text x="32" y="127" fill="#cdd6f4" font-size="16" font-weight="700">系统</text>
     <text x="344" y="126" fill="#a6adc8" font-size="12" text-anchor="end">Intel N100 · 4C / 4T</text>
     <circle cx="94" cy="209" r="58" fill="none" stroke="#45475a" stroke-width="11"/>
-    <circle cx="94" cy="209" r="58" fill="none" stroke="#89b4fa" stroke-width="11" stroke-linecap="round" stroke-dasharray="102 364" transform="rotate(-90 94 209)"/>
-    <text x="94" y="213" fill="#cdd6f4" font-size="32" font-weight="700" text-anchor="middle">28%</text>
+    <circle cx="94" cy="209" r="58" fill="none" stroke="#fab387" stroke-width="11" stroke-linecap="round" stroke-dasharray="233 364" transform="rotate(-90 94 209)"/>
+    <text x="94" y="213" fill="#cdd6f4" font-size="32" font-weight="700" text-anchor="middle">64%</text>
     <text x="94" y="238" fill="#a6adc8" font-size="12" text-anchor="middle">CPU 占用</text>
     <text x="171" y="209" fill="#a6adc8" font-size="13">温度</text>
     <text x="329" y="209" fill="#fab387" font-size="48" font-weight="700" text-anchor="end">65<tspan font-size="21">°C</tspan></text>
     <line x1="171" y1="225" x2="329" y2="225" stroke="#45475a" stroke-opacity="0.45" stroke-width="1"/>
     <text x="171" y="254" fill="#a6adc8" font-size="13" dominant-baseline="middle">内存</text>
-    <text x="329" y="260" fill="#cdd6f4" font-size="25" font-weight="700" text-anchor="end">10.4<tspan fill="#a6adc8" font-size="14"> / 15 GiB</tspan></text>
+    <text x="329" y="260" fill="#cdd6f4" font-size="25" font-weight="700" text-anchor="end">10.4<tspan fill="#a6adc8" font-size="14"> / 16 GiB</tspan></text>
 
     <!-- Web-only drive card fills the space released by the VM card -->
     <rect x="16" y="310" width="344" height="633" rx="7" fill="#1e1e2e" stroke="#45475a"/>
@@ -42,27 +42,27 @@
     <text x="42" y="523" fill="#cdd6f4" font-size="30" font-weight="700">2TB SSD</text>
     <text x="332" y="524" fill="#89dceb" font-size="48" font-weight="700" text-anchor="end">39<tspan font-size="21">°C</tspan></text>
     <rect x="42" y="539" width="290" height="6" rx="3" fill="#45475a"/>
-    <rect x="42" y="539" width="12" height="6" rx="3" fill="#89b4fa"/>
-    <text x="42" y="564" fill="#bac2de" font-size="12" font-weight="700">已用 0.08T · 4%</text>
-    <text x="332" y="564" fill="#bac2de" font-size="12" text-anchor="end">1.92TB 可用</text>
+    <rect x="42" y="539" width="122" height="6" rx="3" fill="#89b4fa"/>
+    <text x="42" y="564" fill="#bac2de" font-size="12" font-weight="700">已用 0.84T · 42%</text>
+    <text x="332" y="564" fill="#bac2de" font-size="12" text-anchor="end">1.16TB 可用</text>
     <line x1="42" y1="580" x2="332" y2="580" stroke="#45475a" stroke-opacity="0.45" stroke-width="1"/>
 
     <text x="42" y="609" fill="#bac2de" font-size="12" font-weight="700">BAY 2</text>
     <text x="42" y="641" fill="#cdd6f4" font-size="30" font-weight="700">1TB HDD</text>
     <text x="332" y="642" fill="#89dceb" font-size="48" font-weight="700" text-anchor="end">38<tspan font-size="21">°C</tspan></text>
     <rect x="42" y="657" width="290" height="6" rx="3" fill="#45475a"/>
-    <rect x="42" y="657" width="223" height="6" rx="3" fill="#fab387"/>
-    <text x="42" y="682" fill="#bac2de" font-size="12" font-weight="700">已用 0.77T · 77%</text>
-    <text x="332" y="682" fill="#bac2de" font-size="12" text-anchor="end">230GB 可用</text>
+    <rect x="42" y="657" width="226" height="6" rx="3" fill="#fab387"/>
+    <text x="42" y="682" fill="#bac2de" font-size="12" font-weight="700">已用 0.78T · 78%</text>
+    <text x="332" y="682" fill="#bac2de" font-size="12" text-anchor="end">220GB 可用</text>
     <line x1="42" y1="698" x2="332" y2="698" stroke="#45475a" stroke-opacity="0.45" stroke-width="1"/>
 
     <text x="42" y="727" fill="#bac2de" font-size="12" font-weight="700">BAY 3</text>
     <text x="42" y="759" fill="#cdd6f4" font-size="30" font-weight="700">4TB HDD</text>
     <text x="332" y="760" fill="#89dceb" font-size="48" font-weight="700" text-anchor="end">39<tspan font-size="21">°C</tspan></text>
     <rect x="42" y="775" width="290" height="6" rx="3" fill="#45475a"/>
-    <rect x="42" y="775" width="252" height="6" rx="3" fill="#fab387"/>
-    <text x="42" y="800" fill="#bac2de" font-size="12" font-weight="700">已用 3.48T · 87%</text>
-    <text x="332" y="800" fill="#bac2de" font-size="12" text-anchor="end">520GB 可用</text>
+    <rect x="42" y="775" width="278" height="6" rx="3" fill="#f38ba8"/>
+    <text x="42" y="800" fill="#bac2de" font-size="12" font-weight="700">已用 3.84T · 96%</text>
+    <text x="332" y="800" fill="#bac2de" font-size="12" text-anchor="end">160GB 可用</text>
     <line x1="42" y1="816" x2="332" y2="816" stroke="#45475a" stroke-opacity="0.45" stroke-width="1"/>
 
     <text x="42" y="845" fill="#bac2de" font-size="12" font-weight="700">BAY 4</text>
@@ -88,8 +88,8 @@
     <text x="32" y="127" fill="#cdd6f4" font-size="16" font-weight="700">机箱风扇</text>
     <text x="344" y="126" fill="#a6adc8" font-size="12" text-anchor="end">SYS FAN · FAN 2</text>
     <circle cx="94" cy="209" r="58" fill="none" stroke="#45475a" stroke-width="11"/>
-    <circle cx="94" cy="209" r="58" fill="none" stroke="#fab387" stroke-width="11" stroke-linecap="round" stroke-dasharray="262 364" transform="rotate(-90 94 209)"/>
-    <text x="94" y="213" fill="#cdd6f4" font-size="32" font-weight="700" text-anchor="middle">72%</text>
+    <circle cx="94" cy="209" r="58" fill="none" stroke="#89b4fa" stroke-width="11" stroke-linecap="round" stroke-dasharray="171 364" transform="rotate(-90 94 209)"/>
+    <text x="94" y="213" fill="#cdd6f4" font-size="32" font-weight="700" text-anchor="middle">47%</text>
     <text x="94" y="238" fill="#a6adc8" font-size="12" text-anchor="middle">PWM 输出</text>
     <text x="171" y="222" fill="#a6adc8" font-size="13">转速</text>
     <text x="329" y="168" fill="#a6adc8" font-size="11" text-anchor="end">RPM</text>
@@ -102,8 +102,8 @@
     <text x="32" y="338" fill="#cdd6f4" font-size="16" font-weight="700">CPU 风扇</text>
     <text x="344" y="337" fill="#a6adc8" font-size="12" text-anchor="end">CPU FAN · FAN 3</text>
     <circle cx="94" cy="420" r="58" fill="none" stroke="#45475a" stroke-width="11"/>
-    <circle cx="94" cy="420" r="58" fill="none" stroke="#fab387" stroke-width="11" stroke-linecap="round" stroke-dasharray="262 364" transform="rotate(-90 94 420)"/>
-    <text x="94" y="424" fill="#cdd6f4" font-size="32" font-weight="700" text-anchor="middle">72%</text>
+    <circle cx="94" cy="420" r="58" fill="none" stroke="#f38ba8" stroke-width="11" stroke-linecap="round" stroke-dasharray="349 364" transform="rotate(-90 94 420)"/>
+    <text x="94" y="424" fill="#cdd6f4" font-size="32" font-weight="700" text-anchor="middle">96%</text>
     <text x="94" y="449" fill="#a6adc8" font-size="12" text-anchor="middle">PWM 输出</text>
     <text x="171" y="433" fill="#a6adc8" font-size="13">转速</text>
     <text x="329" y="379" fill="#a6adc8" font-size="11" text-anchor="end">RPM</text>
@@ -151,22 +151,22 @@
     <rect x="16" y="666" width="344" height="132" rx="7" fill="#1e1e2e" stroke="#45475a"/>
     <text x="32" y="692" fill="#cdd6f4" font-size="16" font-weight="700">灯光控制</text>
     <rect x="279" y="679" width="65" height="23" rx="6" fill="#313244" stroke="#45475a" stroke-width="1"/>
-    <circle cx="292" cy="690.5" r="3.5" fill="#a6adc8"/>
-    <text x="305" y="695" fill="#a6adc8" font-size="12" font-weight="600">关闭</text>
-    <rect x="32" y="707" width="14" height="14" rx="3" fill="none" fill-opacity="0" stroke="#45475a" stroke-width="1" stroke-opacity="0"/>
-    <text x="54" y="718" fill="#a6adc8" font-size="12"></text>
-    <rect x="32" y="733" width="100" height="52" rx="5" fill="#313244"/>
-    <line x1="54" y1="757" x2="57" y2="755" stroke="#cdd6f4" stroke-width="1.5"/>
-    <line x1="57" y1="755" x2="60" y2="755" stroke="#cdd6f4" stroke-width="1.5"/>
-    <line x1="60" y1="755" x2="63" y2="757" stroke="#cdd6f4" stroke-width="1.5"/>
-    <line x1="63" y1="757" x2="66" y2="757" stroke="#cdd6f4" stroke-width="1.5"/>
-    <line x1="66" y1="757" x2="69" y2="755" stroke="#cdd6f4" stroke-width="1.5"/>
-    <line x1="54" y1="762" x2="57" y2="760" stroke="#cdd6f4" stroke-width="1.5"/>
-    <line x1="57" y1="760" x2="60" y2="760" stroke="#cdd6f4" stroke-width="1.5"/>
-    <line x1="60" y1="760" x2="63" y2="762" stroke="#cdd6f4" stroke-width="1.5"/>
-    <line x1="63" y1="762" x2="66" y2="762" stroke="#cdd6f4" stroke-width="1.5"/>
-    <line x1="66" y1="762" x2="69" y2="760" stroke="#cdd6f4" stroke-width="1.5"/>
-    <text x="94" y="765" fill="#cdd6f4" font-size="14" font-weight="700" text-anchor="middle">呼吸</text>
+    <circle cx="292" cy="690.5" r="3.5" fill="#a6e3a1"/>
+    <text x="305" y="695" fill="#a6e3a1" font-size="12" font-weight="600">呼吸</text>
+    <rect x="32" y="707" width="14" height="14" rx="3" fill="#89b4fa" fill-opacity="1" stroke="#45475a" stroke-width="1" stroke-opacity="1"/>
+    <text x="54" y="718" fill="#a6adc8" font-size="12">#89B4FA</text>
+    <rect x="32" y="733" width="100" height="52" rx="5" fill="#89b4fa"/>
+    <line x1="54" y1="757" x2="57" y2="755" stroke="#11111b" stroke-width="1.5"/>
+    <line x1="57" y1="755" x2="60" y2="755" stroke="#11111b" stroke-width="1.5"/>
+    <line x1="60" y1="755" x2="63" y2="757" stroke="#11111b" stroke-width="1.5"/>
+    <line x1="63" y1="757" x2="66" y2="757" stroke="#11111b" stroke-width="1.5"/>
+    <line x1="66" y1="757" x2="69" y2="755" stroke="#11111b" stroke-width="1.5"/>
+    <line x1="54" y1="762" x2="57" y2="760" stroke="#11111b" stroke-width="1.5"/>
+    <line x1="57" y1="760" x2="60" y2="760" stroke="#11111b" stroke-width="1.5"/>
+    <line x1="60" y1="760" x2="63" y2="762" stroke="#11111b" stroke-width="1.5"/>
+    <line x1="63" y1="762" x2="66" y2="762" stroke="#11111b" stroke-width="1.5"/>
+    <line x1="66" y1="762" x2="69" y2="760" stroke="#11111b" stroke-width="1.5"/>
+    <text x="94" y="765" fill="#11111b" font-size="14" font-weight="700" text-anchor="middle">呼吸</text>
     <rect x="138" y="733" width="100" height="52" rx="5" fill="#313244"/>
     <circle cx="171" cy="759" r="4" fill="none" stroke="#cdd6f4" stroke-width="1.5"/>
     <line x1="171" y1="749" x2="171" y2="752" stroke="#cdd6f4" stroke-width="1.5"/>
@@ -178,10 +178,10 @@
     <line x1="164" y1="766" x2="166" y2="764" stroke="#cdd6f4" stroke-width="1.5"/>
     <line x1="176" y1="754" x2="178" y2="752" stroke="#cdd6f4" stroke-width="1.5"/>
     <text x="200" y="765" fill="#cdd6f4" font-size="14" font-weight="700" text-anchor="middle">常亮</text>
-    <rect x="244" y="733" width="100" height="52" rx="5" fill="#89b4fa"/>
-    <circle cx="277" cy="759" r="7" fill="none" stroke="#11111b" stroke-width="1.5"/>
-    <line x1="272" y1="754" x2="282" y2="764" stroke="#11111b" stroke-width="1.5"/>
-    <text x="306" y="765" fill="#11111b" font-size="14" font-weight="700" text-anchor="middle">关闭</text>
+    <rect x="244" y="733" width="100" height="52" rx="5" fill="#313244"/>
+    <circle cx="277" cy="759" r="7" fill="none" stroke="#cdd6f4" stroke-width="1.5"/>
+    <line x1="272" y1="754" x2="282" y2="764" stroke="#cdd6f4" stroke-width="1.5"/>
+    <text x="306" y="765" fill="#cdd6f4" font-size="14" font-weight="700" text-anchor="middle">关闭</text>
     <rect x="16" y="811" width="344" height="132" rx="7" fill="#1e1e2e" stroke="#45475a"/>
     <text x="32" y="837" fill="#cdd6f4" font-size="16" font-weight="700">虚拟机状态</text>
     <rect x="279" y="824" width="65" height="23" rx="6" fill="#313244" stroke="#45475a" stroke-width="1"/>
