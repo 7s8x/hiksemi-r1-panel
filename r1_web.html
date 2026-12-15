@@ -80,12 +80,13 @@
 </main>
 <script>
 let csrf='',state='',curves=null,profiles=null,activeProfile='high',curveSaving=false,baseline=null,rgb=[2,255,0,0],verified=false,refreshing=false;
+let curveVersion=null,draftVersion=null,curveEpoch=0,curveUnavailable=false;
 const draftCurves={},graphSpec={cpu:{low:20,high:100,emergency:95},drive:{low:20,high:65,emergency:60}};
 const plotBox={left:55,right:493,top:22,bottom:248},SVG_NS='http://www.w3.org/2000/svg';
 let activeHandle=null;
 const $=id=>document.getElementById(id);
 function message(text,bad=false){$('message').textContent=text;$('message').className='status '+(bad?'error':'ok')}
-async function api(path,body){const options=body===undefined?{}:{method:'POST',headers:{'Content-Type':'application/json','X-R1-CSRF':csrf},body:JSON.stringify(body)};const response=await fetch(path,options);const data=await response.json();if(!response.ok||data.ok===false)throw Error(data.error||'请求失败');if(path==='/api/status'&&data.baseline)baseline=data.baseline;return data}
+async function api(path,body){const options=body===undefined?(path.startsWith('/api/status')&&typeof AbortSignal!=='undefined'&&AbortSignal.timeout?{signal:AbortSignal.timeout(5000)}:{}):{method:'POST',headers:{'Content-Type':'application/json','X-R1-CSRF':csrf},body:JSON.stringify(body)};const response=await fetch(path,options);const data=await response.json();if(!response.ok||data.ok===false)throw Error(data.error||'请求失败');return data}
 const themes=new Set(['mocha','latte']);
 const mochaPlot={'#294454':'#45475a','#a8bcc7':'#a6adc8','#203745':'#313244','#f7ad6d':'#fab387','#70d5b7':'#94e2d5','#35b897':'#89b4fa'};
 const lattePlot={'#294454':'#bcc0cc','#a8bcc7':'#6c6f85','#203745':'#ccd0da','#f7ad6d':'#fe640b','#70d5b7':'#ea76cb','#35b897':'#8839ef'};
@@ -236,24 +237,53 @@ function plotCurve(name){const svg=$(name+'Plot'),points=draftCurves[name],refer
 function drawCurve(name,points){draftCurves[name]=points.map(pair=>[...pair]);const parent=$(name+'Curve');parent.replaceChildren();draftCurves[name].forEach((point,index)=>{const line=document.createElement('div');line.className='curve';const temp=document.createElement('input'),pwm=document.createElement('input'),remove=document.createElement('button');temp.type=pwm.type='number';temp.min=graphSpec[name].low;temp.max=graphSpec[name].high;pwm.min=47;pwm.max=100;temp.value=point[0];pwm.value=outputPercent(point[1]);temp.setAttribute('aria-label',`节点 ${index+1} 温度`);pwm.setAttribute('aria-label',`节点 ${index+1} 输出百分比`);remove.type='button';remove.textContent='×';remove.setAttribute('aria-label',`删除节点 ${index+1}`);const edit=()=>{if(curveSaving)return;const t=Number(temp.value),pct=Number(pwm.value);if(!Number.isInteger(t)||!Number.isInteger(pct)||pct<47||pct>100){$('curveMessage').textContent='请输入整数温度和输出百分比（47%–100%）';$('curveMessage').className='status error';return}const updated=draftCurves[name].map(pair=>[...pair]);updated[index]=[t,pct===outputPercent(point[1])?point[1]:Math.round(pct*255/100)];drawCurve(name,updated)};temp.onchange=pwm.onchange=edit;remove.onclick=()=>{if(curveSaving)return;if(draftCurves[name].length<=2){$('curveMessage').textContent='至少保留两个节点';$('curveMessage').className='status error';return}drawCurve(name,draftCurves[name].filter((_,i)=>i!==index))};line.append(temp,pwm,remove);parent.append(line)});plotCurve(name)}
 function readCurve(name){return draftCurves[name].map(pair=>[...pair])}
 for(const name of Object.keys(graphSpec)){const svg=$(name+'Plot');svg.onpointermove=event=>{if(curveSaving||!activeHandle||activeHandle.name!==name||activeHandle.id!==event.pointerId)return;const bounds=svg.getBoundingClientRect(),x=(event.clientX-bounds.left)*520/bounds.width,y=(event.clientY-bounds.top)*300/bounds.height,{low,high}=graphSpec[name],points=draftCurves[name],index=activeHandle.index;let temp=Math.round(low+(x-plotBox.left)*(high-low)/(plotBox.right-plotBox.left));let pwm=Math.round((plotBox.bottom-y)*255/(plotBox.bottom-plotBox.top));temp=Math.max(index?points[index-1][0]+1:low,Math.min(index<points.length-1?points[index+1][0]-1:high,temp));pwm=Math.max(index?points[index-1][1]:120,Math.min(index<points.length-1?points[index+1][1]:255,pwm));points[index]=[temp,pwm];const row=$(name+'Curve').children[index];row.children[0].value=temp;row.children[1].value=outputPercent(pwm);plotCurve(name)};const stop=event=>{if(activeHandle?.name===name&&activeHandle.id===event.pointerId){activeHandle=null;if(svg.hasPointerCapture(event.pointerId))svg.releasePointerCapture(event.pointerId)}};svg.onpointerup=svg.onpointercancel=stop}
-document.querySelectorAll('[data-add]').forEach(button=>button.onclick=()=>{if(curveSaving)return;const name=button.dataset.add,points=readCurve(name);if(points.length>=12){message('最多 12 个节点',true);return}let gap=0,position=-1;for(let i=1;i<points.length;i++){if(points[i][0]-points[i-1][0]>gap){gap=points[i][0]-points[i-1][0];position=i}}if(gap<2){message('相邻温度已无可插入的整数点',true);return}const temp=Math.floor((points[position-1][0]+points[position][0])/2),pwm=Math.round(interpolate(points,temp));points.splice(position,0,[temp,pwm]);drawCurve(name,points)});
-$('resetCurves').onclick=()=>{if(curveSaving)return;curves=profiles?.[activeProfile]||curves;if(curves){drawCurve('cpu',curves.cpu);drawCurve('drive',curves.drive);$('curveMessage').textContent='已恢复到上次保存的曲线';$('curveMessage').className='status ok'}};
+document.querySelectorAll('[data-add]').forEach(button=>button.onclick=()=>{if(curveSaving||curveUnavailable||!curves)return;const name=button.dataset.add,points=readCurve(name);if(points.length>=12){message('最多 12 个节点',true);return}let gap=0,position=-1;for(let i=1;i<points.length;i++){if(points[i][0]-points[i-1][0]>gap){gap=points[i][0]-points[i-1][0];position=i}}if(gap<2){message('相邻温度已无可插入的整数点',true);return}const temp=Math.floor((points[position-1][0]+points[position][0])/2),pwm=Math.round(interpolate(points,temp));points.splice(position,0,[temp,pwm]);drawCurve(name,points)});
+function syncProfiles(data,epoch){
+ if(curveSaving||epoch!==curveEpoch)return;
+ if(data.curve_error){
+  curveUnavailable=true;curveVersion=null;
+  $('curveMessage').textContent='曲线配置读取异常：'+data.curve_error;$('curveMessage').className='status error';
+  return;
+ }
+ if(!data.profiles&&!data.curves)return;
+ const recovering=curveUnavailable;
+ curveUnavailable=false;
+ baseline=data.baseline||baseline;
+ profiles=data.profiles||{high:data.curves,low:data.curves};
+ curveVersion=data.curve_id||null;
+ const dirty=curves&&(activeHandle||document.activeElement?.closest('.curve-editor input')||['cpu','drive'].some(name=>JSON.stringify(draftCurves[name])!==JSON.stringify(curves[name])));
+ if(dirty&&draftVersion!==curveVersion){
+  $('curveMessage').textContent='曲线已更新，当前草稿已保留，请重置后再保存';$('curveMessage').className='status error';
+  return;
+ }
+ if(!curves||draftVersion!==curveVersion){
+  curves=profiles[activeProfile];draftVersion=curveVersion;
+  drawCurve('cpu',curves.cpu);drawCurve('drive',curves.drive);
+ }
+ if(recovering){$('curveMessage').textContent='曲线配置已恢复';$('curveMessage').className='status ok'}
+}
+$('resetCurves').onclick=()=>{if(curveSaving||curveUnavailable)return;draftVersion=curveVersion;curves=profiles?.[activeProfile]||curves;if(curves){drawCurve('cpu',curves.cpu);drawCurve('drive',curves.drive);$('curveMessage').textContent='已恢复到上次保存的曲线';$('curveMessage').className='status ok'}};
 function setCurveSaving(saving){curveSaving=saving;for(const id of ['saveCurves','resetCurves','curveProfile'])$(id).disabled=saving;document.querySelectorAll('.curve-editor input,.curve-editor button').forEach(control=>control.disabled=saving);for(const name of ['cpu','drive'])$(name+'Plot').setAttribute('aria-disabled',String(saving));activeHandle=null}
 $('saveCurves').onclick=async()=>{
  if(curveSaving)return;
+ if(curveUnavailable||!curves||draftVersion!==curveVersion){
+  $('curveMessage').textContent='曲线不可用或已更新，请核对最新配置后重置';$('curveMessage').className='status error';return;
+ }
  const warning=['cpu','drive'].map(curveWarning).filter(Boolean);
  if(warning.length){$('curveMessage').textContent='草稿未通过页面预检：'+warning.join('；');$('curveMessage').className='status error';return}
  if(!confirm('保存新风扇曲线？服务会校验并回报应用结果。'))return;
  const profile=activeProfile,record={profile,version:1,cpu:readCurve('cpu'),drive:readCurve('drive')};
- setCurveSaving(true);
+ if(draftVersion)record.curve_id=draftVersion;
+ curveEpoch++;setCurveSaving(true);
  try{
   const data=await api('/api/fan/curves',record);
   if(data.profile!==profile)throw Error('曲线回执档位不一致，请刷新核对');
+  draftVersion=curveVersion=data.curve_id;
   profiles=profiles||{};profiles[profile]=data.curves;
   if(activeProfile===profile){curves=data.curves;drawCurve('cpu',curves.cpu);drawCurve('drive',curves.drive)}
   $('curveMessage').textContent='已应用，版本 '+data.curve_id;$('curveMessage').className='status ok';
  }catch(e){$('curveMessage').textContent=e.message;$('curveMessage').className='status error'}
- finally{setCurveSaving(false)}
+ finally{curveEpoch++;setCurveSaving(false)}
 };
 document.querySelectorAll('[data-page]').forEach(button=>button.onclick=async()=>{try{await api('/api/panel',{action:'page',value:button.dataset.page});await refresh()}catch(e){message(e.message,true)}});
 $('screen').onclick=async event=>{if(!['panel','fans'].includes(state))return;const box=event.currentTarget.getBoundingClientRect();const x=Math.floor((event.clientX-box.left)*376/box.width),y=Math.floor((event.clientY-box.top)*960/box.height);try{await api('/api/panel',{action:'tap',value:[x,y]});await refresh()}catch(e){message(e.message,true)}};
@@ -262,7 +292,7 @@ const setFanMode=async mode=>{try{await api('/api/fan/mode',{mode});await refres
 $('fanFull').onclick=$('webFanFull').onclick=()=>setFanMode('full');
 $('fanHigh').onclick=$('webFanHigh').onclick=()=>setFanMode('high');
 $('fanLow').onclick=$('webFanLow').onclick=()=>setFanMode('low');
-$('curveProfile').onchange=()=>{if(curveSaving){$('curveProfile').value=activeProfile;return}activeProfile=$('curveProfile').value;curves=profiles?.[activeProfile]||curves;drawCurve('cpu',curves.cpu);drawCurve('drive',curves.drive);$('curveMessage').textContent=activeProfile==='low'?'正在编辑静音档：可低于已验证基准，仍受 PWM 120 下限与紧急全速约束':'正在编辑标准档：不得低于已验证安全基准';$('curveMessage').className='status'};
+$('curveProfile').onchange=()=>{if(curveSaving||curveUnavailable||!profiles){$('curveProfile').value=activeProfile;return}draftVersion=curveVersion;activeProfile=$('curveProfile').value;curves=profiles?.[activeProfile]||curves;drawCurve('cpu',curves.cpu);drawCurve('drive',curves.drive);$('curveMessage').textContent=activeProfile==='low'?'正在编辑静音档：可低于已验证基准，仍受 PWM 120 下限与紧急全速约束':'正在编辑标准档：不得低于已验证安全基准';$('curveMessage').className='status'};
 let rgbDraftDirty=false;
 async function setRgb(mode,color=rgb.slice(1)){try{const data=await api('/api/rgb',{mode,red:color[0],green:color[1],blue:color[2]});rgb=data.rgb;rgbRefreshed=0;rgbDraftDirty=false;await refresh();refreshWebViews()}catch(e){message(e.message,true)}}
 $('rgbOff').onclick=()=>setRgb(0);$('rgbOn').onclick=()=>setRgb(rgb[0]||2);
@@ -282,26 +312,43 @@ $('webRgbBreathe').onclick=()=>setWebRgbMode(3);$('webRgbSteady').onclick=()=>se
 $('rgbColor').oninput=()=>{rgbDraftDirty=true};
 $('rgbApply').onclick=()=>{const color=$('rgbColor').value;setRgb(Number($('rgbMode').value),[parseInt(color.slice(1,3),16),parseInt(color.slice(3,5),16),parseInt(color.slice(5,7),16)])};
 let rgbRefreshed=0;
-let mirrorTimer=null,mirrorPanel=null,mirrorKey=null;
+let mirrorTimer=null,mirrorPanel=null,mirrorKey=null,mirrorFrame=null,mirrorExpiry=null,mirrorLoad=null;
 function clearMirror(){
- clearTimeout(mirrorTimer);mirrorTimer=null;mirrorPanel=null;mirrorKey=null;
+ clearTimeout(mirrorTimer);clearTimeout(mirrorExpiry);clearTimeout(mirrorLoad);
+ mirrorTimer=mirrorExpiry=mirrorPanel=mirrorKey=mirrorFrame=null;
  $('screen').removeAttribute('src');
 }
-function updateMirror(panel){
+function pollMirror(){
+ mirrorTimer=null;
+ const panel=mirrorPanel;
  if(!panel||!$('mirrorDetails').open||document.hidden||$('app').classList.contains('hide')){clearMirror();return}
- mirrorPanel=panel;
- const key=JSON.stringify([panel.state,panel.brightness]);
- if(mirrorTimer!==null&&key===mirrorKey)return;
- clearTimeout(mirrorTimer);mirrorKey=key;
- $('screen').src='/api/frame.png?t='+Date.now();
- mirrorTimer=setTimeout(()=>{mirrorTimer=null;updateMirror(mirrorPanel)},5000);
+ const id=panel.frame_id;
+ if(!id||panel.state==='console'||mirrorFrame!==id){
+  mirrorFrame=id;
+  clearTimeout(mirrorLoad);
+  if(id)mirrorLoad=setTimeout(()=>{mirrorFrame=null;$('screen').removeAttribute('src')},5000);
+  $('screen').src='/api/frame.png?t='+Date.now()+(id?'&instance='+encodeURIComponent(id.split('-')[0])+'&page='+encodeURIComponent(panel.state):'');
+ }
+ mirrorTimer=setTimeout(pollMirror,5000);
 }
-$('screen').onerror=()=>{$('screen').removeAttribute('src')};
+function updateMirror(panel,elapsed=0){
+ if(!panel||!$('mirrorDetails').open||document.hidden||$('app').classList.contains('hide')){clearMirror();return}
+ const remaining=(panel.valid_ms??5000)-elapsed;
+ if(remaining<=0){clearMirror();return}
+ const key=JSON.stringify([panel.state,panel.brightness,panel.frame_id?.split('-')[0],panel.mirror_instance]);
+ if(key!==mirrorKey)clearMirror();
+ clearTimeout(mirrorExpiry);
+ mirrorExpiry=setTimeout(clearMirror,remaining);
+ mirrorPanel=panel;mirrorKey=key;
+ if(mirrorTimer===null)pollMirror();
+}
+$('screen').onload=()=>clearTimeout(mirrorLoad);
+$('screen').onerror=()=>{clearTimeout(mirrorLoad);mirrorFrame=null;$('screen').removeAttribute('src')};
 $('mirrorDetails').ontoggle=()=>{if($('mirrorDetails').open&&!document.hidden&&!$('app').classList.contains('hide'))refresh();else clearMirror()};
 document.addEventListener('visibilitychange',()=>{if(document.hidden)clearMirror();else if($('mirrorDetails').open&&!$('app').classList.contains('hide'))refresh()});
-async function refresh(){if(refreshing)return;refreshing=true;try{const data=await api('/api/status');csrf=data.csrf;const panel=data.panel;state=panel?.state||'';$('pageState').textContent=panel?({'panel':'信息页','fans':'风扇页','console':'PVE 控制台','off':'黑屏'}[state]||state):'前屏离线';if(panel){$('brightness').value=panel.brightness;$('brightnessValue').textContent=panel.brightness+'%'}updateMirror(panel);const fan=data.fan;const modeLabel={'full':'全速','high':'标准','low':'静音'}[fan.mode]||'未知';$('fanStatus').textContent=fan.live?`当前 ${modeLabel} · 机箱 ${outputPercent(fan.pwm2??fan.pwm)}% / CPU ${outputPercent(fan.pwm3??fan.pwm)}%${fan.remaining?` · 剩余 ${fan.remaining} 秒`:''}`:'温控服务离线';for(const id of ['fanFull','fanHigh','fanLow','webFanFull','webFanHigh','webFanLow'])$(id).disabled=!fan.live;profiles=data.profiles||{high:data.curves,low:data.curves};if(!curves){curves=profiles[activeProfile]||data.curves;drawCurve('cpu',curves.cpu);drawCurve('drive',curves.drive)}if(data.curve_error){$('curveMessage').textContent='曲线配置读取异常：'+data.curve_error;$('curveMessage').className='status error'}verified=data.rgb_color_enabled;updateWebRgbButtons();$('rgbMode').disabled=!verified;$('rgbColor').disabled=!verified;$('rgbApply').disabled=!verified;$('rgbHint').textContent=verified?'常亮、呼吸、彩虹和颜色已在本机实测；调色后点击“应用灯效”。':'调色与新灯效需现场目视验证后开放；开关功能已验证。';if(Date.now()-rgbRefreshed>=15000){const r=await api('/api/rgb');rgb=r.rgb;rgbRefreshed=Date.now()}$('rgbStatus').textContent=`当前 ${['关闭','常亮','彩虹','呼吸'][rgb[0]]||'未知'} · RGB(${rgb.slice(1).join(', ')})`;if(!rgbDraftDirty)$('rgbColor').value='#'+rgb.slice(1).map(v=>v.toString(16).padStart(2,'0')).join('');}catch(e){clearMirror();if(e.message==='login required'){location.reload();return}message(e.message,true)}finally{refreshing=false}}
+async function refresh(){if(refreshing)return;refreshing=true;try{const epoch=curveEpoch,started=Date.now();const data=curveVersion?await api('/api/status?curve_id='+encodeURIComponent(curveVersion)):await api('/api/status');csrf=data.csrf;const panel=data.panel;state=panel?.state||'';$('pageState').textContent=panel?({'panel':'信息页','fans':'风扇页','console':'PVE 控制台','off':'黑屏'}[state]||state):'前屏离线';if(panel){$('brightness').value=panel.brightness;$('brightnessValue').textContent=panel.brightness+'%'}updateMirror(panel,Math.max(0,Date.now()-started));const fan=data.fan;const modeLabel={'full':'全速','high':'标准','low':'静音'}[fan.mode]||'未知';$('fanStatus').textContent=fan.live?`当前 ${modeLabel} · 机箱 ${outputPercent(fan.pwm2??fan.pwm)}% / CPU ${outputPercent(fan.pwm3??fan.pwm)}%${fan.remaining?` · 剩余 ${fan.remaining} 秒`:''}`:'温控服务离线';for(const id of ['fanFull','fanHigh','fanLow','webFanFull','webFanHigh','webFanLow'])$(id).disabled=!fan.live;syncProfiles(data,epoch);verified=data.rgb_color_enabled;updateWebRgbButtons();$('rgbMode').disabled=!verified;$('rgbColor').disabled=!verified;$('rgbApply').disabled=!verified;$('rgbHint').textContent=verified?'常亮、呼吸、彩虹和颜色已在本机实测；调色后点击“应用灯效”。':'调色与新灯效需现场目视验证后开放；开关功能已验证。';if(Date.now()-rgbRefreshed>=15000){const r=await api('/api/rgb');rgb=r.rgb;rgbRefreshed=Date.now()}$('rgbStatus').textContent=`当前 ${['关闭','常亮','彩虹','呼吸'][rgb[0]]||'未知'} · RGB(${rgb.slice(1).join(', ')})`;if(!rgbDraftDirty)$('rgbColor').value='#'+rgb.slice(1).map(v=>v.toString(16).padStart(2,'0')).join('');}catch(e){clearMirror();if(e.message==='login required'){location.reload();return}message(e.message,true)}finally{refreshing=false}}
 setInterval(()=>{if(!$('app').classList.contains('hide')&&!document.hidden)refresh()},1500);
-api('/api/status').then(data=>{csrf=data.csrf;$('public').classList.add('hide');$('login').classList.add('hide');$('app').classList.remove('hide');loadVmChoices();refreshWebViews();refresh()}).catch(()=>{});
+api('/api/status').then(data=>{if(!$('app').classList.contains('hide'))return;csrf=data.csrf;syncProfiles(data,0);$('public').classList.add('hide');$('login').classList.add('hide');$('app').classList.remove('hide');loadVmChoices();refreshWebViews();refresh()}).catch(()=>{});
 </script>
 </body>
 </html>

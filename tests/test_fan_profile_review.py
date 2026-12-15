@@ -155,3 +155,87 @@ class ProfileReviewTests(unittest.TestCase):
         self.assertEqual(code, 503)
         self.assertIn('rollback unconfirmed', result['error'])
         self.assertNotIn('restored', result['error'])
+
+    def status(self, version=''):
+        h = self.handler('/api/status' + ('?curve_id=' + version if version else ''))
+        with patch.object(web, 'read_state', return_value={}), patch.object(web, 'control_status', return_value={'live': True}):
+            web.Handler.do_GET(h)
+        return h._json.call_args.args[1]
+
+    def test_known_version_skips_payload_but_legacy_status_remains_complete(self):
+        with patch.object(web, 'load', wraps=config.load) as load:
+            first = self.status()
+            self.assertEqual(load.call_count, 2)
+            self.assertNotIn('profiles', self.status(first['curve_id']))
+            self.assertEqual(self.status()['profiles'], first['profiles'])
+            self.assertEqual(load.call_count, 2)
+
+    def test_external_replace_corruption_and_recovery(self):
+        original = self.status()['curve_id']
+        config.save(self.after)
+        changed = self.status(original)
+        self.assertNotEqual(changed['curve_id'], original)
+        self.assertEqual(changed['profiles']['high'], self.after)
+        self.high.write_text('{')
+        broken = self.status(changed['curve_id'])
+        self.assertIsNone(broken['curve_id'])
+        self.assertTrue(broken['curve_error'])
+        config.save(config.DEFAULT)
+        self.assertEqual(self.status()['curve_id'], original)
+
+    def test_overlap_reads_are_coalesced(self):
+        from concurrent.futures import ThreadPoolExecutor
+        with patch.object(web, 'load', wraps=config.load) as load, ThreadPoolExecutor(8) as pool:
+            results = list(pool.map(lambda _: web.PROFILE_CACHE.read()[1], range(32)))
+            self.assertEqual(len(set(results)), 1)
+            self.assertEqual(load.call_count, 2)
+
+    def test_change_during_read_never_cached(self):
+        with patch.object(web.PROFILE_CACHE, 'signature', side_effect=[('old',), ('new',)]):
+            self.assertIsNone(self.status()['curve_id'])
+        self.assertIsNotNone(self.status()['curve_id'])
+
+    def test_external_edit_rejects_obsolete_save_before_write(self):
+        old = self.status()['curve_id']
+        config.save(self.after)
+        h = self.handler('/api/fan/curves', dict(config.DEFAULT, profile='high', curve_id=old))
+        with patch.object(web, 'save') as save:
+            web.Handler.do_POST(h)
+            save.assert_not_called()
+        self.assertEqual(h._json.call_args.args[0], 409)
+        self.assertEqual(config.load(), self.after)
+
+    def test_saved_bundle_invalidates_read_cache(self):
+        old = self.status()['curve_id']
+        with patch.object(web, 'control_status', return_value={'live':True}), patch.object(web, 'wait_curve_id', return_value=True):
+            _, version = web.apply_curve(self.after, 'high', old)
+        self.assertIsNone(web.PROFILE_CACHE.entry)
+        self.assertEqual(self.status(old)['curve_id'], version)
+
+    def test_metrics_count_mirror_encoding_separately_from_requests(self):
+        with (patch.object(web, 'WEB_METRICS', True), patch.object(web, '_COUNTERS', {}) as counts,
+              patch.object(web, 'FRAME_CACHE', None), patch.object(web, 'rgb_png', return_value=b'png')):
+            self.status()
+            self.status()
+            web.capture_frame('off')
+            web.capture_frame('off')
+            self.assertEqual(counts, {'profile_load':2, 'mirror_encode':1})
+
+    def test_metrics_report_only_route_totals_once_per_minute(self):
+        import json
+        h = Mock(path='/api/status?curve_id=private')
+        with (patch.object(web, 'WEB_METRICS', True), patch.object(web, '_COUNTERS', {}),
+              patch.object(web, '_METRIC_START', 0),
+              patch.object(web.time, 'monotonic', side_effect=[59, 60, 61]),
+              patch('builtins.print') as output):
+            web.Handler._send(h, 503, b'bad', 'text/plain')
+            web.emit_web_metrics()
+            output.assert_not_called()
+            web.emit_web_metrics()
+            web.emit_web_metrics()
+            output.assert_called_once()
+            payload = output.call_args.args[0]
+            self.assertNotIn('private', payload)
+            self.assertEqual(json.loads(payload)['counts'], {
+                '/api/status': 1, '/api/status_bytes': 3, '/api/status_errors': 1})
+            self.assertFalse(web._COUNTERS)
