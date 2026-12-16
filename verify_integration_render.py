@@ -22,7 +22,8 @@ from r1_panel_repository import Painter
 from r1_web import rgb_png
 from r1_svg_painter import paint_svg
 result = {}
-output = Path(sys.argv[2]) if len(sys.argv) > 2 else None
+full = sys.argv[2] == "full"
+output = Path(sys.argv[3]) if len(sys.argv) > 3 else None
 if output is not None:
     output.mkdir(parents=True, exist_ok=True)
 for theme in ('mocha', 'latte'):
@@ -61,7 +62,7 @@ for theme in ('mocha', 'latte'):
             if output is not None:
                 (output / (key.replace('/', '-') + '.png')).write_bytes(png)
                 (output / (key.replace('/', '-') + '.svg')).write_bytes(svg)
-            if view == 'panel':
+            if not full and view == 'panel':
                 root = ET.fromstring(svg)
                 # The system card deliberately loses VM rows and recentres temperature/memory.
                 # Compare unchanged storage elements; approved typography moved
@@ -92,7 +93,7 @@ for theme in ('mocha', 'latte'):
                     png = rgb_png(pixels, stride)
                 finally:
                     masked.close()
-            if view == 'fans':
+            if not full and view == 'fans':
                 root = ET.fromstring(svg)
                 for group in root.iter():
                     for node in list(group):
@@ -131,8 +132,8 @@ print(json.dumps(result, sort_keys=True))
 '''
 
 
-def hashes(root, output=None):
-    command = [sys.executable, '-I', '-S', '-B', '-c', CHILD, str(root)]
+def hashes(root, output=None, *, full=False):
+    command = [sys.executable, '-I', '-S', '-B', '-c', CHILD, str(root), 'full' if full else 'historical']
     if output is not None:
         command.append(str(output))
     result = subprocess.run(command,
@@ -145,10 +146,18 @@ def main():
     parser.add_argument('--baseline', required=True, type=Path)
     parser.add_argument('--fan-baseline', type=Path,
                         help='Explicit reviewed fan-layout reference; panel still uses --baseline.')
+    parser.add_argument('--full-baseline', type=Path, help='Also compare both complete pages without masking.')
     parser.add_argument('--output', type=Path, help='Save synthetic frames for visual review.')
     args = parser.parse_args()
     if sys.platform != 'linux':
         raise SystemExit('Cairo equivalence must run on Linux; macOS is not a substitute.')
+    if args.full_baseline:
+        expected = hashes(args.full_baseline.resolve(), full=True)
+        actual = hashes(Path(__file__).resolve().parent, full=True)
+        mismatch = sorted(k for k in expected.keys() | actual.keys() if expected.get(k) != actual.get(k))
+        if mismatch or len(actual) != 64:
+            raise SystemExit('full-page render mismatch: ' + ', '.join(mismatch))
+        print(f'full_page_hashes={len(actual)}')
     baseline = hashes(args.baseline.resolve())
     if args.fan_baseline is not None:
         fan_baseline = hashes(args.fan_baseline.resolve())

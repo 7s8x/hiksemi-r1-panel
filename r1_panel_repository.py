@@ -38,6 +38,7 @@ from r1_host_sampling import (
 from r1_panel_metrics import MinuteMetrics
 from r1_framebuffer import write_frame
 from r1_display_refresh import DisplayRefresh
+from r1_controls import hit
 from r1_web_views import render_fans, render_information
 from r1_svg_painter import paint_svg
 
@@ -451,28 +452,11 @@ def shifted_state(current, horizontal_delta):
 
 
 def fan_button_mode(point):
-    """Three control buttons share the row; gaps between them stay inert."""
-    x, y = point
-    if 588 <= y <= 640:
-        if 32 <= x <= 132:
-            return "full"
-        if 138 <= x <= 238:
-            return "high"
-        if 244 <= x <= 344:
-            return "low"
-    return None
+    return hit("Fan", point)
 
 
 def rgb_button_action(point):
-    x, y = point
-    if 733 <= y <= 785:
-        if 32 <= x <= 132:
-            return "breathe"
-        if 138 <= x <= 238:
-            return "steady"
-        if 244 <= x <= 344:
-            return "off"
-    return None
+    return hit("Rgb", point)
 
 
 def run_touch(painter, initial_view="panel", metrics=None):

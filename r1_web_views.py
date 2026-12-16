@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from functools import lru_cache
+from unicodedata import category, east_asian_width
 import math
 from pathlib import Path
 import re
@@ -86,6 +87,38 @@ def load_color(percent, warn, high):
     return "#74bffe"
 
 
+def _em(c):
+    if category(c).startswith("M"):
+        return 0
+    if c in "WMwm@%…" or east_asian_width(c) in ("W", "F"):
+        return 1
+    if c in " .il:|/":
+        return .4
+    return .62 if c.isdigit() else .75
+
+
+@lru_cache(maxsize=256)
+def fit_text(text, width, preferred, minimum, *, suffix="", shorten=False):
+    """Estimate advance in SVG units. Only names may lose characters."""
+    units = sum(map(_em, text + suffix))
+    size = max(minimum, min(preferred, int(width / max(1, units))))
+    if shorten and units * size > width:
+        budget = width / size - sum(map(_em, "…" + suffix))
+        for i, char in enumerate(text):
+            budget -= _em(char)
+            if budget < 0:
+                text = text[:i].rstrip() + "…"
+                break
+    return text + suffix, size
+
+
+def cpu_label(model):
+    name, divider, topology = model.rpartition(" · ")
+    if not divider or not re.fullmatch(r"[0-9]+C / [0-9]+T", topology):
+        name, divider, topology = model, "", ""
+    return fit_text(name, 244, 12, 10, suffix=divider+topology, shorten=True)
+
+
 def information_values(data: dict) -> dict:
     """Format display fields without building an image or reading hardware."""
     values = _shared(data)
@@ -99,13 +132,17 @@ def information_values(data: dict) -> dict:
         total = nominal
     total_text = f"{total:.0f}" if total is not None else "--"
     memory_digits = len(used_text) + len(total_text)
-    values.update(CPU_MODEL=data.get("cpu_model") or "CPU",
+    model, model_font = cpu_label(str(data.get("cpu_model") or "CPU"))
+    unit_font = 14 if memory_digits <= 8 else 12
+    used_width = 126 - unit_font * sum(map(_em, " / " + total_text + " GiB"))
+    _, mem_font = fit_text(used_text, used_width, 25 if memory_digits <= 6 else 21, 14)
+    values.update(CPU_MODEL=model, CPU_MODEL_FONT=model_font,
                   CPU_ARC=round(364 * usage / 100) if usage is not None else 0,
                   CPU_ARC_COLOR=load_color(round(usage) if usage is not None else None, 60, 85),
                   CPU_USAGE=f"{round(usage)}%" if usage is not None else "--",
                   CPU_TEMP=cpu_temp, CPU_TEMP_UNIT=cpu_unit,
                   MEM_USED=used_text, MEM_TOTAL=total_text,
-                  MEM_FONT=25 if memory_digits <= 6 else 21 if memory_digits <= 8 else 16)
+                  MEM_FONT=mem_font, MEM_UNIT_FONT=unit_font)
     states = list(data.get("bay_states") or [])
     storage = list(data.get("storage") or [])
     percents = list(data.get("storage_usage") or [])
@@ -134,12 +171,11 @@ def information_values(data: dict) -> dict:
             used_text = f"已用 -- · {percent}%" if percent is not None else "已用 --"
             total_text = "-- 可用" if known else "--"
         temp, unit = _temperature(temperature)
-        detail = detail if len(detail) <= 16 else detail[:15].rstrip() + "…"
-        detail_width = sum(0.7 if c.isascii() else 1 for c in detail)
+        detail, detail_font = fit_text(detail, 165, 30, 12)
         values.update({
             f"D{index}_TITLE": title,
             f"D{index}_DETAIL": detail,
-            f"D{index}_DETAIL_FONT": min(30, int(165 / max(1, detail_width))),
+            f"D{index}_DETAIL_FONT": detail_font,
             f"D{index}_TEMP": temp,
             f"D{index}_UNIT": unit,
             f"D{index}_BAR": round(290 * percent / 100) if percent is not None else 0,
@@ -153,18 +189,7 @@ def information_values(data: dict) -> dict:
 
 
 def fit_vm_label(name, tile_width):
-    from unicodedata import east_asian_width, category
-    budget = (tile_width - 12) // 7
-    widths = [0 if category(c).startswith('M') else 2 if east_asian_width(c) in ('F', 'W') else 1
-              for c in name]
-    if sum(widths) <= budget:
-        return name
-    used = 0
-    for i, width in enumerate(widths):
-        if used + width >= budget:
-            return name[:i].rstrip() + '…'
-        used += width
-    return name
+    return fit_text(name, tile_width - 12, 13, 13, shorten=True)[0]
 
 
 def vm_values(data):
@@ -175,7 +200,7 @@ def vm_values(data):
         vms = [(name, "UNKNOWN") for name, _ in vms]
     running = sum(status == "RUNNING" for _, status in vms)
     badge = f"{'—' if unavailable else running} / {total}"
-    width = 82 if len(badge) > 5 else 65
+    width = max(82 if len(badge) > 5 else 65, 32 + math.ceil(12 * sum(map(_em, badge))))
     summary = ""
     if total > 3:
         extra = vms[3:]
@@ -259,6 +284,8 @@ def fan_values(data: dict) -> dict:
         rpm = _number(fans.get(f"fan{channel}_input"), 0, 20000)
         pwm = _number(fans.get(f"pwm{channel}"), 0, 255)
         percent = round(pwm * 100 / 255) if pwm is not None else None
+        rpm_text = str(round(rpm)) if rpm is not None else "--"
+        _, rpm_font = fit_text(rpm_text, 125, 48, 36)
         stopped = rpm == 0 if rpm is not None else False
         fault = stopped or rpm is None
         arc_color = "#f4b46f" if fault else load_color(percent, 70, 90)
@@ -276,9 +303,9 @@ def fan_values(data: dict) -> dict:
             status = {"high": "标准", "low": "静音", "full": "全速"}.get(controller_state, "未知")
         prefix = f"F{channel}_"
         values.update({
-            prefix + "RPM": str(round(rpm)) if rpm is not None else "--",
+            prefix + "RPM": rpm_text,
             prefix + "RPM_UNIT": "RPM" if rpm is not None else "",
-            prefix + "RPM_FONT": 40 if rpm is not None and round(rpm) >= 10000 else 48,
+            prefix + "RPM_FONT": rpm_font,
             prefix + "RPM_COLOR": rpm_color,
             prefix + "OUTPUT": f"{percent}%" if percent is not None else "--",
             prefix + "OUTPUT_COLOR": output_color,

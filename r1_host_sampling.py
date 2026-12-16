@@ -263,7 +263,6 @@ def cpu_identity() -> str:
     model = re.search(r"^model name\s*:\s*(.+)$", cpuinfo, re.MULTILINE)
     cores = re.search(r"^cpu cores\s*:\s*([0-9]+)$", cpuinfo, re.MULTILINE)
     label = re.sub(r"\s+", " ", re.sub(r"\((?:R|TM)\)", "", model.group(1))).strip() if model else "CPU"
-    label = label[:18].rstrip()
     threads = os.cpu_count()
     detail = f" · {cores.group(1)}C / {threads}T" if cores and threads else ""
-    return label + detail
+    return label[:80-len(detail)].rstrip() + detail

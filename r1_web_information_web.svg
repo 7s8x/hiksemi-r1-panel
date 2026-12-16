@@ -12,7 +12,7 @@
     <!-- Web-only CPU card: same height as the fan card, with VM status inside -->
     <rect x="16" y="99" width="344" height="197" rx="7" fill="#15232e" stroke="#2a4050"/>
     <text x="32" y="127" fill="#edf6f8" font-size="16" font-weight="700">系统</text>
-    <text x="344" y="126" fill="#9bb1be" font-size="12" text-anchor="end">{{CPU_MODEL}}</text>
+    <text x="344" y="126" fill="#9bb1be" font-size="{{CPU_MODEL_FONT}}" text-anchor="end">{{CPU_MODEL}}</text>
     <circle cx="94" cy="209" r="58" fill="none" stroke="#263845" stroke-width="11"/>
     <circle cx="94" cy="209" r="58" fill="none" stroke="{{CPU_ARC_COLOR}}" stroke-width="11" stroke-linecap="round" stroke-dasharray="{{CPU_ARC}} 364" transform="rotate(-90 94 209)"/>
     <text x="94" y="213" fill="#edf6f8" font-size="32" font-weight="700" text-anchor="middle">{{CPU_USAGE}}</text>
@@ -21,7 +21,7 @@
     <text x="329" y="209" fill="#f5ad75" font-size="48" font-weight="700" text-anchor="end">{{CPU_TEMP}}<tspan font-size="21">{{CPU_TEMP_UNIT}}</tspan></text>
     <line x1="171" y1="225" x2="329" y2="225" stroke="#3a5260" stroke-opacity="0.45" stroke-width="1"/>
     <text x="171" y="254" fill="#9bb1be" font-size="13" dominant-baseline="middle">内存</text>
-    <text x="329" y="260" fill="#edf6f8" font-size="{{MEM_FONT}}" font-weight="700" text-anchor="end">{{MEM_USED}}<tspan fill="#9bb1be" font-size="14"> / {{MEM_TOTAL}} GiB</tspan></text>
+    <text x="329" y="260" fill="#edf6f8" font-size="{{MEM_FONT}}" font-weight="700" text-anchor="end">{{MEM_USED}}<tspan fill="#9bb1be" font-size="{{MEM_UNIT_FONT}}"> / {{MEM_TOTAL}} GiB</tspan></text>
 
     <!-- Web-only drive card fills the space released by the VM card -->
     <rect x="16" y="310" width="344" height="633" rx="7" fill="#15232e" stroke="#2a4050"/>

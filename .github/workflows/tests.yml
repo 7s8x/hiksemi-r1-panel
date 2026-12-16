@@ -50,8 +50,14 @@ jobs:
           ref: 460e737133de6a89baed128572fa4c60262d4be1
           path: fan-render-baseline
 
+      - name: 固定 PR 30 合并后的双主题整页基线
+        uses: actions/checkout@v4
+        with:
+          ref: 64f310fa208078758eee69b114d0f0a4fc64f65f
+          path: full-render-baseline
+
       - name: Linux模拟数据SVG及Cairo PNG等价
-        run: python -I -S -B verify_integration_render.py --baseline render-baseline --fan-baseline fan-render-baseline --output render-preview
+        run: python -I -S -B verify_integration_render.py --baseline render-baseline --fan-baseline fan-render-baseline --full-baseline full-render-baseline --output render-preview
 
       - name: 保存模拟画面供目视复核
         uses: actions/upload-artifact@v4

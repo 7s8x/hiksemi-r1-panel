@@ -8,6 +8,7 @@ import hashlib
 import json
 import xml.etree.ElementTree as ET
 
+from r1_controls import parse_controls
 from r1_theme import theme_svg
 from r1_web_views import ROOT, TOKEN
 
@@ -17,6 +18,10 @@ def layout(view, theme):
     name = 'information' if view == 'panel' else 'fans'
     source = (ROOT / f'r1_web_{name}_web.svg').read_bytes()
     root = ET.fromstring(theme_svg(source, theme))
+    extra = {}
+    if view == 'fans':
+        extra['controls'] = {'web'+group+action.title(): box
+                             for (group, action), box in parse_controls(root).items()}
     slots = []
     for node in root.iter():
         fields = [('text', node.text or '')] + list(node.attrib.items())
@@ -32,7 +37,7 @@ def layout(view, theme):
                 node.set(attr, '0' if attr not in ('fill', 'stroke') else 'none')
     svg = ET.tostring(root, encoding='unicode')
     digest = hashlib.sha256((svg + repr(slots)).encode()).hexdigest()[:20]
-    return {'svg': svg, 'bindings': [[s[0], s[1]] for s in slots], 'id': digest}, tuple(slots)
+    return {'svg': svg, 'bindings': [[s[0], s[1]] for s in slots], 'id': digest, **extra}, tuple(slots)
 
 
 @lru_cache(maxsize=512)

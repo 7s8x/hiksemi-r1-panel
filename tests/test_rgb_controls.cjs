@@ -22,13 +22,19 @@ function fixture({csrf='token',verified=true,read=async()=>({rgb:[2,17,83,219]})
  finish({rgb:[1,123,45,67]});await task;assert.deepEqual(f.writes,[[3,[123,45,67]]]);assert.ok(Object.values(f.buttons).every(b=>!b.disabled));
  f=fixture({read:async()=>({rgb:[3,'invalid',0,0]})});await f.buttons.webRgbBreathe.onclick();assert.equal(f.writes.length,0);assert.ok(f.errors.length);assert.equal(f.buttons.webRgbBreathe.disabled,false);
  f=fixture({read:async()=>{throw Error('offline')}});await f.buttons.webRgbOff.onclick();assert.equal(f.writes.length,0);assert.equal(f.buttons.webRgbOff.disabled,false);
- // CSS percentage overlays must match SVG/physical hitboxes on every viewport width.
- function css(name,property){return Number(source.match(new RegExp('\\.web-fan-hit\\.'+name+'\\{([^}]+)\\}'))[1].match(new RegExp(property+':([0-9.]+)%'))[1])}
- assert.ok(Math.abs(css('fan','top')*960/100-588)<.001);
- for(const [name,x] of [['fan1',32],['fan2',138],['fan3',244],['rgb1',32],['rgb2',138],['rgb3',244]]){
-  assert.ok(Math.abs(css(name,'left')*376/100-x)<.001,name);
-  assert.ok(Math.abs(css(name,'width')*376/100-100)<.001,name);
+ const buttons=['webFanFull','webFanHigh','webFanLow','webRgbBreathe','webRgbSteady','webRgbOff'].map(id=>({id,style:{}}));
+ const boxes=Object.fromEntries(buttons.map(({id},i)=>[id,[32+106*(i%3),i<3?588:733,100,52]]));
+ const layout={$:()=>({querySelectorAll:()=>buttons})};
+ vm.runInNewContext(source.slice(source.indexOf('function positionControls'),source.indexOf('function clearWebViews')),layout);
+ layout.positionControls(boxes);
+ for(const width of [256,320,375,376]){
+  for(const {id,style} of buttons){
+   ['left','top','width','height'].forEach((key,i)=>{
+    const px=parseFloat(style[key])/100*(i%2?960:376)*width/376;
+    assert.ok(Math.abs(px-boxes[id][i]*width/376)<.001);
+   });
+  }
  }
- assert.ok(Math.abs(css('rgb','top')*960/100-733)<.001);
+ assert.throws(()=>layout.positionControls({}));
  console.log('rgb_quick_controls=passed');
 })().catch(error=>{console.error(error);process.exitCode=1});

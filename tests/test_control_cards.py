@@ -150,7 +150,8 @@ class ControlCardTests(unittest.TestCase):
             self.assertEqual([(n.get('x'),n.get('width'),n.get('height')) for n in buttons],[('32','100','52'),('138','100','52'),('244','100','52')])
             for x,value in zip((32,138,244),expected):
                 self.assertEqual(hit((x,y)),value)
-                self.assertEqual(hit((x+100,y+52)),value)
+                self.assertEqual(hit((x+99,y+51)),value)
+                self.assertIsNone(hit((x+100,y+52)))
                 self.assertIsNone(hit((x,y-1)))
                 self.assertIsNone(hit((x,y+53)))
             for x in (31,133,137,239,243,345):self.assertIsNone(hit((x,y)))
