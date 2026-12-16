@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from functools import lru_cache
 import math
 from pathlib import Path
 import re
@@ -20,12 +21,27 @@ ROOT = Path(__file__).resolve().parent
 TOKEN = re.compile(r"\{\{([A-Z0-9_]+)\}\}")
 
 
-def _template(name: str, values: dict[str, object]) -> bytes:
-    source = (ROOT / name).read_text(encoding="utf-8")
-    missing = set(TOKEN.findall(source)) - values.keys()
-    if missing:
-        raise ValueError(f"missing Web display fields: {sorted(missing)}")
-    return TOKEN.sub(lambda match: escape(str(values[match.group(1)])), source).encode("utf-8")
+@lru_cache(maxsize=2)
+def _compile_template(path, version):
+    parts = TOKEN.split(path.read_text(encoding="utf-8"))
+    return tuple(parts[::2]), tuple(parts[1::2])
+
+
+def template_parts(name):
+    path = ROOT / name
+    st = path.stat()
+    return _compile_template(path, (st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns, st.st_ctime_ns))
+
+
+def fill_template(parts, values):
+    literals, fields = parts
+    out = [literals[0]]
+    try:
+        for field, suffix in zip(fields, literals[1:]):
+            out.extend((escape(str(values[field])), suffix))
+    except KeyError as exc:
+        raise ValueError(f"missing Web display fields: {sorted(set(fields) - values.keys())}") from exc
+    return "".join(out).encode("utf-8")
 
 
 def _number(value, low=0, high=100):
@@ -199,7 +215,7 @@ def vm_values(data):
 
 def render_information(data: dict, *, web_layout: bool = True, theme: str | None = None) -> bytes:
     """Compatibility renderer, also used by the physical panel."""
-    return theme_svg(_template("r1_web_information_web.svg", information_values(data)), theme)
+    return render_values("panel", information_values(data), theme)
 
 
 _LEGACY_MODES = {"auto": "high"}
@@ -338,13 +354,20 @@ def render_fans(data: dict, *, web_layout: bool = True, theme: str | None = None
     return render_values("fans", fan_values(data), theme)
 
 
-def render_values(view, values, theme):
+def view_template(view):
+    return template_parts("r1_web_information_web.svg" if view == "panel" else "r1_web_fans_web.svg")
+
+
+def render_values(view, values, theme, *, parts=None):
+    if parts is None:
+        parts = view_template(view)
+    if view == "panel":
+        return theme_svg(fill_template(parts, values), theme)
     values = dict(values)
     swatch = values.get("RGB_SWATCH", "none")
     hex_text = values.get("RGB_HEX_TEXT", "")
     if view == "fans":
         values["RGB_SWATCH"] = "RGB_SWATCH_COLOR"
         values["RGB_HEX_TEXT"] = "RGB_LITERAL_TEXT"
-    template = "r1_web_information_web.svg" if view == "panel" else "r1_web_fans_web.svg"
-    svg = theme_svg(_template(template, values), theme)
+    svg = theme_svg(fill_template(parts, values), theme)
     return svg.replace(b"RGB_SWATCH_COLOR", swatch.encode("ascii")).replace(b"RGB_LITERAL_TEXT", hex_text.encode("ascii"))

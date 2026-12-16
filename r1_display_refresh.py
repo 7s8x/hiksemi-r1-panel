@@ -2,26 +2,36 @@
 import time
 
 from r1_svg_painter import paint_svg
-from r1_web_views import render_information, render_fans
+import r1_theme
+from r1_web_views import information_values, fan_values, render_values, view_template
 
 
 class DisplayRefresh:
     def __init__(self):
-        self._shown = None
+        self._shown = self._inputs = None
 
     def refresh(self, painter, data, view, blit, *, force=False, metrics=None):
         started = time.monotonic_ns() if metrics else 0
         ok = False
         try:
-            svg = render_fans(data) if view == 'fans' else render_information(data)
+            parts = view_template(view)
+            theme = r1_theme.load_theme()
+            values = fan_values(data) if view == 'fans' else information_values(data)
             freshness = data.get('freshness') or {}
             status = (freshness.get('valid'), tuple(sorted((freshness.get('groups') or {}).items())))
-            key = view, svg, status
+            # Compare the exact strings substituted in the template, including RGB.
+            inputs = view, theme, parts, status, tuple(str(values[k]) for k in parts[1])
+            if not force and inputs == self._inputs:
+                key = self._shown
+            else:
+                svg = render_values(view, values, theme, parts=parts)
+                key = view, svg, status
             ok = True
         finally:
             if metrics:
                 metrics.record('prepare', time.monotonic_ns() - started, ok)
         if not force and key == self._shown:
+            self._inputs = inputs
             if metrics:
                 metrics.cache_hit()
             return False
@@ -33,7 +43,8 @@ class DisplayRefresh:
         finally:
             if metrics:
                 metrics.record('render', time.monotonic_ns() - started, ok)
+        self._shown = self._inputs = None  # A partial write invalidates the prior frame.
         blit()
         # Do not accept the new cache key until both rasterization and write succeed.
-        self._shown = key
+        self._shown, self._inputs = key, inputs
         return True

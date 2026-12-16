@@ -99,5 +99,35 @@ class FanReadingTests(unittest.TestCase):
             self.assertIsNone(fan_readings(root))
 
 
+class InputStreamTests(unittest.TestCase):
+    press = event(3, 0, 80) + event(3, 1, 622) + event(1, 330, 1) + event(0, 0, 0)
+    release = event(1, 330, 0) + event(0, 0, 0)
+
+    def test_return_from_drag_cannot_press_either_button_row(self):
+        for y in (622, 760):
+            for distance in (36, 125):
+                start = self.press.replace(event(3, 1, 622), event(3, 1, y))
+                move = event(3, 0, 80 + distance) + event(0, 0, 0) + event(3, 0, 80)
+                self.assertEqual(TouchGesture().feed(start + move + self.release), [])
+
+    def test_multitouch_in_first_or_later_report_cancels_contact(self):
+        slots = event(3, 47, 1) + event(3, 57, 7) + event(3, 47, 0)
+        for extra in (slots, event(1, 333, 1)):
+            for sequence in (extra + self.press, self.press + extra):
+                touch = TouchGesture()
+                self.assertEqual(touch.feed(sequence + self.release), [])
+                self.assertEqual(touch.feed(self.press + self.release), [('tap', (80, 622))])
+
+    def test_dropped_report_and_orphan_release_cannot_tap(self):
+        touch = TouchGesture()
+        self.assertEqual(touch.feed(self.press + event(0, 3, 0) + self.release + self.release), [])
+        self.assertEqual(touch.feed(event(1, 330, 1) + event(0, 0, 0) + self.release), [])
+
+    def test_split_reads_and_rapid_taps(self):
+        stream = (self.press + self.release) * 2
+        touch = TouchGesture()
+        self.assertEqual(touch.feed(stream[:13]) + touch.feed(stream[13:]), [('tap', (80, 622))] * 2)
+
+
 if __name__ == "__main__":
     unittest.main()

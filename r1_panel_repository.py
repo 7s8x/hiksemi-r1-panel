@@ -10,6 +10,7 @@ import mmap
 import os
 from pathlib import Path
 import select
+import secrets
 import signal
 import struct
 import subprocess
@@ -274,15 +275,19 @@ class TouchGesture:
     EVENT_SIZE = struct.calcsize("llHHi")
 
     def __init__(self):
-        self.x = 0
-        self.y = 0
+        self.buffer = b""
+        self.reset_contact()
+
+    def reset_contact(self):
+        self.x = self.y = None
+        self.dragged = False
+        self.dropped = False
         self.down = False
         self.start = None
         self.finish = False
         self.begin = False
         self.multi = False
         self.slot = 0
-        self.buffer = b""
 
     def feed(self, chunk):
         self.buffer += chunk
@@ -290,6 +295,12 @@ class TouchGesture:
         while len(self.buffer) >= self.EVENT_SIZE:
             item, self.buffer = self.buffer[:self.EVENT_SIZE], self.buffer[self.EVENT_SIZE:]
             _, _, kind, code, value = struct.unpack("llHHi", item)
+            if kind == 0 and code == 3:  # SYN_DROPPED: discard through next SYN_REPORT.
+                self.dropped = True
+            if self.dropped:
+                if kind == 0 and code == 0:
+                    self.reset_contact()
+                continue
             if kind == 3:  # EV_ABS
                 if code == 0:  # ABS_X
                     self.x = value
@@ -297,12 +308,19 @@ class TouchGesture:
                     self.y = value
                 elif code == 0x2F:  # ABS_MT_SLOT
                     self.slot = value
-                    if value > 0 and self.down:
+                    if value > 0:
                         self.multi = True
+                elif code == 0x39 and self.slot > 0 and value >= 0:
+                    self.multi = True
                 elif code == 0x35 and self.slot == 0:  # ABS_MT_POSITION_X
                     self.x = value
                 elif code == 0x36 and self.slot == 0:  # ABS_MT_POSITION_Y
                     self.y = value
+                if self.start:
+                    sx, sy, _ = self.start
+                    self.dragged |= abs(self.x - sx) > 35 or abs(self.y - sy) > 35
+            elif kind == 1 and code in (0x14d, 0x14e, 0x14f, 0x148) and value:
+                self.multi = True  # BTN_TOOL_DOUBLETAP through QUINTTAP
             elif kind == 1 and code == 0x14A:  # BTN_TOUCH
                 if value:
                     self.begin = True
@@ -310,9 +328,12 @@ class TouchGesture:
                     self.finish = True
             elif kind == 0 and code == 0:  # SYN_REPORT
                 if self.begin:
-                    self.down = True
-                    self.start = (self.x, self.y, time.monotonic())
-                    self.multi = False
+                    if self.down or self.slot != 0 or self.x is None or self.y is None:
+                        self.multi = True
+                    else:
+                        self.down = True
+                        self.start = (self.x, self.y, time.monotonic())
+                        self.dragged = False
                     self.begin = False
                 if self.finish:
                     if self.down and self.start and not self.multi:
@@ -323,12 +344,88 @@ class TouchGesture:
                             gestures.append(("swipe_horizontal", dx))
                         elif duration <= 1.5 and abs(dy) >= 80 and abs(dy) > abs(dx) * 1.3:
                             gestures.append(("swipe_vertical", dy))
-                        elif duration <= 0.9 and abs(dx) <= 35 and abs(dy) <= 35:
+                        elif duration <= 0.9 and not self.dragged:
                             gestures.append(("tap", (self.x, self.y)))
                     self.down = False
                     self.start = None
                     self.finish = False
+                    self.multi = False
         return gestures
+
+
+class TouchChannel:
+    """Only the touch descriptor is disposable. The control socket stays live."""
+    def __init__(self):
+        self.fd = None
+        self.retry_at = 0
+        self.lost_at = None
+        self.attempts = 0
+        self.disconnects = 0
+        self.gesture = TouchGesture()
+
+    def close(self):
+        fd, self.fd = self.fd, None
+        self.gesture = TouchGesture()
+        if fd is not None:
+            try:
+                os.close(fd)
+            except OSError:
+                pass  # Never retry close on a possibly recycled descriptor.
+
+    def unavailable(self, reason):
+        now = time.monotonic()
+        self.close()
+        if self.lost_at is None:
+            self.lost_at = now
+            self.disconnects += 1
+            print(f"touch=unavailable reason={reason} count={self.disconnects}", flush=True)
+        self.retry_at = now + 2
+
+    def wait(self, listener, timeout):
+        now = time.monotonic()
+        if self.fd is None and now >= self.retry_at:
+            self.attempts += 1
+            try:
+                path = touchscreen_path()
+                self.fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK)
+                if touchscreen_path() != path:
+                    raise RuntimeError("changed")
+            except (OSError, RuntimeError, ValueError) as error:
+                reason = type(error).__name__
+                if isinstance(error, RuntimeError):
+                    reason = str(error).split(":")[0]
+                elif isinstance(error, OSError):
+                    reason = f"open_{error.errno}"
+                self.unavailable(reason)
+            else:
+                if self.lost_at is not None:
+                    elapsed = time.monotonic() - self.lost_at
+                    print(f"touch=recovered seconds={elapsed:.3f} attempts={self.attempts}", flush=True)
+                self.lost_at = None
+                self.attempts = 0
+        if self.fd is None:
+            timeout = min(timeout, max(0, self.retry_at - time.monotonic()))
+            return select.select([listener], [], [], timeout)[0]
+        try:
+            return select.select([self.fd, listener], [], [], timeout)[0]
+        except InterruptedError:
+            return []
+        except (OSError, ValueError) as error:
+            self.unavailable("select_" + type(error).__name__)
+            return select.select([listener], [], [], timeout)[0]
+
+    def read(self):
+        try:
+            chunk = os.read(self.fd, TouchGesture.EVENT_SIZE * 64)
+        except (BlockingIOError, InterruptedError):
+            return []
+        except OSError as error:
+            self.unavailable(f"read_{error.errno}")
+            return []
+        if not chunk:
+            self.unavailable("eof")
+            return []
+        return self.gesture.feed(chunk)
 
 
 def switch_vt(number):
@@ -388,7 +485,7 @@ def run_touch(painter, initial_view="panel", metrics=None):
     brightness = max(round(maximum * 0.02), brightness)
     minimum = max(1, round(maximum * 0.02))
     step = max(1, round(maximum * 0.05))
-    touch_fd = os.open(touchscreen_path(), os.O_RDONLY | os.O_NONBLOCK)
+    touch = TouchChannel()
     fb_fd = os.open("/dev/fb0", os.O_RDWR)
     collector = SharedReader()
     listener = open_control()
@@ -398,12 +495,14 @@ def run_touch(painter, initial_view="panel", metrics=None):
     collector.start()
     try:
         line_length = framebuffer_info(fb_fd)
-        gesture = TouchGesture()
         state = initial_view
         next_refresh = 0
         display_refresh = DisplayRefresh()
+        instance = secrets.token_hex(16)
+        frame_sequence = 0
         with mmap.mmap(fb_fd, line_length * HEIGHT, mmap.MAP_SHARED, mmap.PROT_WRITE) as framebuffer:
             def blit():
+                nonlocal frame_sequence
                 started_ns = time.monotonic_ns() if metrics else 0
                 succeeded = False
                 try:
@@ -411,6 +510,7 @@ def run_touch(painter, initial_view="panel", metrics=None):
                     # The i915 fbdev write path reports damaged regions to DRM.
                     # Direct mmap stores may leave FBC displaying an old frame.
                     write_frame(fb_fd, pixels, stride, line_length, WIDTH, HEIGHT)
+                    frame_sequence += 1
                     succeeded = True
                 finally:
                     if metrics:
@@ -561,9 +661,12 @@ def run_touch(painter, initial_view="panel", metrics=None):
                 refresh()
                 next_refresh = time.monotonic() + 15
                 while not STOP:
-                    publish_state(state, round(100 * brightness / maximum))
+                    publish_state(state, round(100 * brightness / maximum),
+                                  frame_id=f"{instance}-{frame_sequence}")
                     timeout = min(1, max(0, next_refresh - time.monotonic()))
-                    readable, _, _ = select.select([touch_fd, listener], [], [], timeout)
+                    if state not in ("panel", "fans"):
+                        timeout = 1  # A stale dashboard deadline must not spin while idle.
+                    readable = touch.wait(listener, timeout)
                     if listener in readable:
                         connection, _ = listener.accept()
                         with connection:
@@ -576,12 +679,8 @@ def run_touch(painter, initial_view="panel", metrics=None):
                             except (OSError, ValueError, TypeError, RuntimeError) as error:
                                 response = {"ok": False, "error": str(error)[:120]}
                             connection.sendall(json.dumps(response).encode("utf-8"))
-                    if touch_fd in readable:
-                        try:
-                            events = gesture.feed(os.read(touch_fd, 24 * 64))
-                        except BlockingIOError:
-                            events = []
-                        for action, value in events:
+                    if touch.fd is not None and touch.fd in readable:
+                        for action, value in touch.read():
                             try:
                                 handle_action(action, value)
                             except (OSError, RuntimeError, ValueError) as error:
@@ -602,7 +701,7 @@ def run_touch(painter, initial_view="panel", metrics=None):
             metrics.stop()
         listener.close()
         os.close(fb_fd)
-        os.close(touch_fd)
+        touch.close()
 
 
 def main():

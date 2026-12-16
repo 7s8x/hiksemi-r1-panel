@@ -62,3 +62,44 @@ class DisplayRefreshTests(unittest.TestCase):
         self.assertEqual(first['prepare']['count'], 2)
         self.assertEqual(first['render']['count'], 1)
         self.assertEqual(second['render_cache_hits'], 0)
+
+    def test_hit_bypasses_template_expansion_and_force_bypasses_hit(self):
+        import r1_web_views as views
+        with (patch('r1_display_refresh.paint_svg'),
+              patch('r1_display_refresh.render_values', wraps=views.render_values) as render):
+            for force in (False, False, True):
+                self.refresh.refresh(None, self.data, 'panel', lambda: None, force=force)
+            self.assertEqual(render.call_count, 2)
+
+    def test_template_replacement_and_removal_do_not_serve_stale_source(self):
+        import tempfile
+        from pathlib import Path
+        with (tempfile.TemporaryDirectory() as tmp, patch('r1_web_views.ROOT', Path(tmp)),
+              patch('r1_display_refresh.paint_svg') as paint):
+            path = Path(tmp) / 'r1_web_information_web.svg'
+            for label in ('X', 'Y'):
+                other = path.with_suffix('.new')
+                other.write_text('<svg>'+label+'{{CLOCK}}</svg>')
+                other.replace(path)
+                with patch('r1_theme.load_theme', return_value='current'):
+                    self.assertTrue(self.refresh.refresh(None, self.data, 'panel', lambda: None))
+                self.assertIn(label.encode(), paint.call_args.args[1])
+            path.rename(other)
+            with self.assertRaises(FileNotFoundError):
+                self.refresh.refresh(None, self.data, 'panel', lambda: None)
+
+    def test_failed_partial_write_invalidates_previous_screen(self):
+        with patch('r1_display_refresh.paint_svg'):
+            self.refresh.refresh(None, self.data, 'panel', lambda: None)
+            with self.assertRaises(OSError):
+                self.refresh.refresh(None, dict(self.data, cpu=80), 'panel', Mock(side_effect=OSError()))
+            self.assertTrue(self.refresh.refresh(None, self.data, 'panel', lambda: None))
+
+    def test_rgb_vm_and_validity_independent_of_sequence(self):
+        self.data.update(rgb_state=(1,10,20,30), vms=[('VM 100','RUNNING')])
+        with patch('r1_display_refresh.paint_svg'):
+            for change in ({},dict(rgb_state=(1,11,20,30)),dict(vm_display_names={'VM 100':'A&B'}),
+                           dict(freshness={'valid':True,'groups':{'fast':True,'vm':False}})):
+                self.data.update(change)
+                self.assertTrue(self.refresh.refresh(None,self.data,'fans',lambda:None))
+                self.assertFalse(self.refresh.refresh(None,self.data,'fans',lambda:None))

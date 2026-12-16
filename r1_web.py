@@ -28,10 +28,10 @@ import struct
 import subprocess
 import threading
 import time
-from urllib.parse import urlsplit
+from urllib.parse import parse_qs, urlsplit
 import zlib
 
-from r1_fan_config import DEFAULT, PROFILES, bundle_digest, load, load_profiles, save, validate
+from r1_fan_config import DEFAULT, PROFILES, bundle_digest, config_path, load, load_profiles, save, validate
 from r1_fan_control_ipc import control_status, request_mode
 from r1_panel_runtime import SnapshotCollector, read_state, request
 import r1_panel_repository as panel_repo
@@ -103,6 +103,35 @@ _WEB_LOG_LOCK = threading.Lock()
 _SENSITIVE_PREFIXES = ("/api/login", "/api/password", "/api/session")
 
 
+# Optional per-minute counts. Never use arbitrary paths, query strings or IDs as keys.
+WEB_METRICS = os.environ.get("R1_WEB_METRICS") == "1"
+_METRIC_LOCK = threading.Lock()
+_COUNTERS = {}
+_METRIC_START = time.monotonic()
+_ROUTES = frozenset(("/api/status", "/api/frame.png", "/api/display-state",
+                     "/public/state.json", "/public/layout.json", "/api/rgb",
+                     "/api/fan/curves", "/api/vm-monitor", "/api/theme"))
+
+
+def web_count(key, amount=1):
+    if WEB_METRICS:
+        with _METRIC_LOCK:
+            _COUNTERS[key] = _COUNTERS.get(key, 0) + amount
+
+
+def emit_web_metrics():
+    global _METRIC_START
+    with _METRIC_LOCK:
+        now = time.monotonic()
+        if now - _METRIC_START < 60:
+            return
+        payload = dict(event="r1_web_metrics", seconds=round(now - _METRIC_START, 3),
+                       counts=_COUNTERS.copy())
+        _COUNTERS.clear()
+        _METRIC_START = now
+    print(json.dumps(payload), flush=True)
+
+
 def _escape_log_text(value: str) -> str:
     """Keep each event on one line without terminal control characters."""
     return "".join(f"\\x{ord(char):02x}" if ord(char) < 32 or ord(char) == 127 else char
@@ -154,7 +183,8 @@ AUTH_LOCK = threading.Lock()
 FRAME_LOCK = threading.Lock()
 CONFIG_LOCK = threading.Lock()
 THEME_LOCK = threading.Lock()
-FRAME_CACHE: tuple[float, str, bytes] | None = None
+MIRROR_INSTANCE = secrets.token_hex(16)
+FRAME_CACHE: tuple[float, tuple[str, str | None], bytes] | None = None
 PUBLIC_COLLECTOR: SnapshotCollector | None = None
 
 
@@ -277,10 +307,11 @@ def rgb_png(frame: bytes, stride: int) -> bytes:
             + png_chunk(b"IDAT", zlib.compress(rows, 3)) + png_chunk(b"IEND", b""))
 
 
-def capture_frame(state: str) -> bytes:
+def capture_frame(state: str, frame_id: str | None = None) -> bytes:
     global FRAME_CACHE
+    key = (state, frame_id)
     with FRAME_LOCK:
-        if FRAME_CACHE is not None and FRAME_CACHE[1] == state and time.monotonic() - FRAME_CACHE[0] < 0.7:
+        if FRAME_CACHE is not None and FRAME_CACHE[1] == key and time.monotonic() - FRAME_CACHE[0] < 0.7:
             return FRAME_CACHE[2]
         if state == "off":
             raw, stride = bytes(WIDTH * HEIGHT * 4), WIDTH * 4
@@ -291,8 +322,9 @@ def capture_frame(state: str) -> bytes:
                 raw = os.pread(fd, stride * HEIGHT, 0)
             finally:
                 os.close(fd)
+        web_count("mirror_encode")
         encoded = rgb_png(raw, stride)
-        FRAME_CACHE = (time.monotonic(), state, encoded)
+        FRAME_CACHE = (time.monotonic(), key, encoded)
         return encoded
 
 
@@ -440,6 +472,10 @@ class BoundedHTTPServer(ThreadingHTTPServer):
         self._slots = threading.BoundedSemaphore(max_connections)
         super().__init__(address, handler)
 
+    def service_actions(self):
+        if WEB_METRICS:
+            emit_web_metrics()
+
     def get_request(self):
         connection, address = super().get_request()
         connection.settimeout(15)
@@ -471,6 +507,58 @@ class BoundedHTTPServer(ThreadingHTTPServer):
         _web_log("operation_error request")
 
 
+class CurveConflict(RuntimeError):
+    pass
+
+
+class ProfileCache:
+    """Cache only stable, validated disk bundles. Never cache live controller state."""
+    def __init__(self):
+        self.lock = threading.Lock()
+        self.entry = None
+
+    def invalidate(self):
+        with self.lock:
+            self.entry = None
+
+    @staticmethod
+    def signature():
+        result = []
+        for name in PROFILES:
+            path = config_path(name)
+            try:
+                st = path.stat()
+            except FileNotFoundError:
+                result.append((path, None))  # Same defaults as fan_config.load.
+            else:
+                result.append((path, st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns, st.st_ctime_ns))
+        return tuple(result)
+
+    def read(self):
+        with self.lock:
+            profiles = {}
+            try:
+                signature = self.signature()
+                if self.entry and self.entry[0] == signature:
+                    return self.entry[1:]
+                self.entry = None
+                for name in PROFILES:
+                    web_count("profile_load")
+                    profiles[name] = load(profile=name)
+                if self.signature() != signature:
+                    raise ValueError("configuration changed during read")
+                self.entry = (signature, profiles, bundle_digest(profiles))
+                return self.entry[1:]
+            except (OSError, ValueError, KeyError, TypeError, RecursionError):
+                self.entry = None
+                web_count("profile_error")
+                _web_log("operation_error curve_read")
+                return dict.fromkeys(PROFILES, DEFAULT), None
+
+
+PROFILE_CACHE = ProfileCache()
+
+
 class CurveUpdateError(RuntimeError):
     """Safe client-facing outcome; no paths or underlying exception details."""
 
@@ -485,13 +573,15 @@ def wait_curve_id(wanted: str, timeout: float = 12) -> bool:
     return False
 
 
-def apply_curve(record: dict, profile: str) -> tuple[dict, str]:
+def apply_curve(record: dict, profile: str, expected=None) -> tuple[dict, str]:
     """Serialize edits and confirm both application and any compensating write."""
     with CONFIG_LOCK:
         before = load_profiles()  # Reject bad sibling files before any mutation.
         after = validate(record, profile)
         wanted = bundle_digest(dict(before, **{profile: after}))
         previous_id = bundle_digest(before)
+        if expected is not None and expected != previous_id:
+            raise CurveConflict("曲线已被其他操作修改，请重置后再保存")
         if not control_status()["live"]:
             raise RuntimeError("fan controller offline")
         try:
@@ -508,6 +598,8 @@ def apply_curve(record: dict, profile: str) -> tuple[dict, str]:
             except (OSError, RuntimeError, ValueError, KeyError, TypeError):
                 raise CurveUpdateError("curve update failed; rollback unconfirmed; inspect fan controller") from None
             raise CurveUpdateError("curve update failed; previous curves restored and acknowledged") from None
+        finally:
+            PROFILE_CACHE.invalidate()
         return after, wanted
 
 
@@ -556,6 +648,13 @@ class Handler(BaseHTTPRequestHandler):
                      _sanitize_access_path(getattr(self, "path", "")))
 
     def _send(self, code: int, body: bytes, mime: str, extra: dict | None = None):
+        if WEB_METRICS:
+            route = urlsplit(self.path).path
+            key = route if route in _ROUTES else "other"
+            web_count(key)
+            web_count(key + "_bytes", len(body))
+            if code >= 400:
+                web_count(key + "_errors")
         if code >= 400:
             # Rejected POSTs may have an unread body; never reuse that socket.
             self.close_connection = True
@@ -718,22 +817,17 @@ class Handler(BaseHTTPRequestHandler):
             return
         if path == "/api/status":
             panel = read_state()
-            profiles = {}
-            curve_error = None
-            for name in PROFILES:
-                try:
-                    profiles[name] = load(profile=name)
-                except (OSError, ValueError, KeyError, TypeError):
-                    profiles[name] = DEFAULT
-                    curve_error = "curve configuration unavailable"
-                    _web_log("operation_error curve_read")
-            self._json(200, {"panel": panel, "fan": control_status(),
-                             "curves": profiles["high"], "profiles": profiles,
-                             "curve_id": bundle_digest(profiles) if curve_error is None else None,
-                             "baseline": DEFAULT,
-                             "curve_error": curve_error,
-                             "rgb_color_enabled": RGB_VERIFIED.exists(),
-                             "csrf": session[1]})
+            profiles, version = PROFILE_CACHE.read()
+            known = parse_qs(urlsplit(self.path).query).get("curve_id")
+            result = {"panel": panel, "fan": control_status(), "curve_id": version,
+                      "curve_error": None if version else "curve configuration unavailable",
+                      "rgb_color_enabled": RGB_VERIFIED.exists(), "csrf": session[1]}
+            if panel and "frame_id" in panel:
+                result["panel"] = dict(panel, mirror_instance=MIRROR_INSTANCE,
+                                       valid_ms=max(0, int(1000 * (panel["updated"] + 5 - time.time()))))
+            if not version or known != [version]:
+                result.update(curves=profiles["high"], profiles=profiles, baseline=DEFAULT)
+            self._json(200, result)
         elif path == "/api/vm-monitor":
             with VM_MONITOR_LOCK:
                 settings = vm_monitor_settings()
@@ -749,7 +843,21 @@ class Handler(BaseHTTPRequestHandler):
                 self._json(503, {"error": "panel offline"})
                 return
             try:
-                self._send(200, capture_frame(panel["state"]), "image/png")
+                frame_id = panel.get("frame_id")
+                query = parse_qs(urlsplit(self.path).query)
+                # The full-speed countdown may advance faster than status polling.
+                # Take the latest frame on the same page and process, never a stale one.
+                if (("instance" in query and query["instance"] != [(frame_id or "").split("-")[0]])
+                        or ("page" in query and query["page"] != [panel["state"]])):
+                    self._json(409, {"error": "frame changed"})
+                    return
+                image = capture_frame(panel["state"], frame_id)
+                current = read_state()
+                if (not current or current["state"] != panel["state"]
+                        or current.get("frame_id") != frame_id):
+                    self._json(503, {"error": "frame unavailable"})
+                    return
+                self._send(200, image, "image/png")
             except (OSError, RuntimeError, ValueError):
                 _web_log("operation_error capture")
                 self._json(503, {"error": "capture unavailable"})
@@ -865,14 +973,17 @@ class Handler(BaseHTTPRequestHandler):
                 self._json(200, {"ok": True, "status": control_status()})
             elif path == "/api/fan/curves":
                 if (not isinstance(body, dict)
-                        or set(body) not in ({"version", "cpu", "drive"},
+                        or set(body) - {"curve_id"} not in ({"version", "cpu", "drive"},
                                              {"profile", "version", "cpu", "drive"})):
                     raise ValueError("invalid curve request")
                 profile = body.get("profile", "high")
                 if profile not in PROFILES:
                     raise ValueError("invalid fan profile")
                 record = {key: body[key] for key in ("version", "cpu", "drive")}
-                after, wanted = apply_curve(record, profile)
+                expected = body.get("curve_id")
+                if "curve_id" in body and (not isinstance(expected, str) or not re.fullmatch("[0-9a-f]{16}", expected)):
+                    raise ValueError("invalid curve version")
+                after, wanted = apply_curve(record, profile, expected)
                 self._json(200, {"ok": True, "profiles": {profile: after},
                                  "curves": after, "profile": profile, "curve_id": wanted})
             elif path == "/api/rgb":
@@ -882,6 +993,8 @@ class Handler(BaseHTTPRequestHandler):
                 self._json(200, result) if result.get("ok") else self._json(400, {"error": "RGB command rejected"})
             else:
                 self._json(404, {"error": "not found"})
+        except CurveConflict as error:
+            self._json(409, {"error": str(error)})
         except CurveUpdateError as error:
             _web_log("operation_error curve_update")
             self._json(503, {"error": str(error)})

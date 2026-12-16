@@ -26,7 +26,7 @@
 常亮、呼吸、彩虹与自定义颜色。总线按 PCI 控制器物理路径动态解析，重启后 I²C 编号变化也不会写错设备。
 
 **HTTP 管理页（默认）**
-`8080` 端口，默认明文 HTTP，方便内网直接输 IP 访问、避免自签证书告警。HTTP 不加密登录信息，仅用于可信内网；不要直接映射到公网。可显式配置 TLS 或受信任反向代理。未登录时只能看到脱敏的只读双页（隐藏硬盘序列号、虚拟机只显示编号）；登录后可选择要监控的虚拟机，并逐台选择显示 PVE 名称或编号。还可镜像实体屏画面、切页、调亮度、改风扇曲线、控制 RGB、修改密码。
+`8080` 端口，默认明文 HTTP，方便内网直接输 IP 访问、避免自签证书告警。HTTP 不加密登录信息，仅用于可信内网；不要直接映射到公网。可显式配置 TLS 或受信任反向代理。未登录时只能看到脱敏的只读双页（隐藏硬盘序列号、虚拟机只显示编号）；登录后可选择要监控的虚拟机，并逐台选择显示 PVE 名称或编号。实体屏镜像展开后每 5 秒检查帧号，静态画面跳过重复取图，控制台保留定时取图。还可切页、调亮度、改风扇曲线、控制 RGB、修改密码。
 
 ---
 
@@ -41,7 +41,7 @@
 | 系统 | Proxmox VE，systemd，Python 3.12+ |
 | 依赖 | 无第三方 Python 包，全部标准库；Linux 系统需 Cairo（`libcairo2`）、Fontconfig（`libfontconfig1`）、项目附带 OFL 字体、PVE 的 `pvesh`/`pvesm`/`qm`；仅 `init --tls` 需要 `openssl` |
 
-> 前屏的 preflight 脚本会硬校验机型与触摸设备，不匹配直接退出。这个项目**不追求跨机型通用**。
+> 启动预检核对机型并等待 LCD。前屏只接收名称、触摸能力和唯一性均通过校验的设备。接口缺失、歧义或断连时暂停触摸，每 2 秒重试，显示和 Web 控制继续工作。这个项目**不追求跨机型通用**。
 
 ---
 
@@ -208,7 +208,7 @@ systemctl stop r1-web.service        # 只关 Web，前屏不受影响
 - 两路风扇转速读取与标准/静音双档曲线控制，全速模式 60 秒后回落到原档位
 - RGB 常亮 / 呼吸 / 彩虹 / 颜色，重启后总线重定位正常
 - Web 免登录脱敏双页、登录后管理、改密后旧会话失效
-- 当前源码的 244 项受防护离线测试（`.venv/bin/python -B run_offline_tests.py`），覆盖共享采集、虚拟机监控选择、数据失效、盘位映射、曲线降级及保存回退、Web 与渲染等逻辑；曲线编辑器异步交互另用 `node tests/test_curve_editor.cjs` 与 `node tests/test_rgb_controls.cjs` 验证；镜像按需取图与局部更新分别由 `node tests/test_mirror_polling.cjs`、`node tests/test_web_dom.cjs` 验证
+- 当前源码的 269 项受防护离线测试（`.venv/bin/python -B run_offline_tests.py`），覆盖共享采集、虚拟机监控选择、数据失效、盘位映射、曲线降级及保存回退、Web 与渲染等逻辑；曲线编辑器异步交互另用 `node tests/test_curve_editor.cjs` 与 `node tests/test_rgb_controls.cjs` 验证；镜像按需取图与局部更新分别由 `node tests/test_mirror_polling.cjs`、`node tests/test_web_dom.cjs` 验证
 
 ### 尚未验证
 

@@ -15,7 +15,10 @@ class TouchRefreshFlowTests(unittest.TestCase):
     def test_cache_hit_still_hides_cursor_without_another_snapshot_read(self):
         self.exercise_pages(cache_hit=True)
 
-    def exercise_pages(self, *, cache_hit):
+    def test_missing_touch_does_not_block_dashboard_or_commands(self):
+        self.exercise_pages(cache_hit=False, missing=True)
+
+    def exercise_pages(self, *, cache_hit, missing=False):
         pages = iter(('fans', 'console', 'off', 'panel', 'console', 'panel'))
         commands = [{'action': 'page', 'value': page} for page in pages]
         if cache_hit:
@@ -53,6 +56,8 @@ class TouchRefreshFlowTests(unittest.TestCase):
         results = iter([True, False, True, True, True] if cache_hit else [True] * 4)
         def refresh(*args, **kwargs):
             result = next(results)
+            if result:
+                args[3]()
             events.append(('refresh', result))
             return result
         display.refresh.side_effect = refresh
@@ -64,7 +69,7 @@ class TouchRefreshFlowTests(unittest.TestCase):
                 patch.object(panel, 'STOP', False),
                 patch.object(panel, 'Path', return_value=DevicePath()),
                 patch.object(panel, 'read_text', return_value='100'),
-                patch.object(panel, 'touchscreen_path', return_value='/mock/touch'),
+                patch.object(panel, 'touchscreen_path', return_value='/mock/touch', side_effect=RuntimeError('missing') if missing else None),
                 patch.object(panel.os, 'open', side_effect=[10, 11]),
                 patch.object(panel.os, 'close'),
                 patch.object(panel, 'open_control', return_value=listener),
@@ -85,6 +90,10 @@ class TouchRefreshFlowTests(unittest.TestCase):
             hide_cursor = mocks[13]
             hide_cursor.side_effect = lambda visible: events.append(('cursor', visible))
             panel.run_touch(painter, initial_view='panel')
+        ids = [c.kwargs['frame_id'] for c in mocks[14].call_args_list]
+        self.assertEqual(len({v.split('-')[0] for v in ids}), 1)
+        self.assertEqual([int(v.split('-')[1]) for v in ids],
+                         [1, 1, 2, 2, 3, 5, 5, 7] if cache_hit else [1, 2, 2, 3, 5, 5, 7])
         calls = display.refresh.call_args_list
         self.assertEqual([call.args[2] for call in calls],
                          ['panel', 'panel', 'fans', 'panel', 'panel'] if cache_hit else ['panel', 'fans', 'panel', 'panel'])
@@ -156,3 +165,72 @@ class TouchRefreshFlowTests(unittest.TestCase):
         for axes in ('1', format(1 << 0x35, 'x')):
             with self.subTest(axes=axes), self.assertRaisesRegex(RuntimeError, 'touchscreen was not found'):
                 self.discover([self.touch(axes=axes)])
+
+
+class ReconnectTests(unittest.TestCase):
+    def test_failure_is_rate_limited_and_socket_always_polled(self):
+        channel = panel.TouchChannel()
+        with (patch.object(panel.time, 'monotonic', return_value=0) as clock,
+              patch.object(panel, 'touchscreen_path', side_effect=[RuntimeError('missing'), RuntimeError('ambiguous'), 'event7', 'event7']) as find,
+              patch.object(panel.os, 'open', return_value=17) as opened,
+              patch.object(panel.select, 'select', return_value=([9], [], [])) as poll):
+            for tick in (0, .5, 1, 1.9, 2, 3):
+                clock.return_value = tick
+                self.assertEqual(channel.wait(9, 1), [9])
+                self.assertEqual(poll.call_args.args[0], [9])
+                self.assertGreater(poll.call_args.args[-1], 0)
+            self.assertEqual(find.call_count, 2)
+            opened.assert_not_called()
+            clock.return_value = 4
+            channel.wait(9, 1)
+            self.assertEqual(poll.call_args.args[0], [17, 9])
+            self.assertIsNone(channel.lost_at)
+
+    def test_disconnect_while_held_then_renumbered(self):
+        event = lambda k, c, v: panel.struct.pack('llHHi', 0, 0, k, c, v)
+        sync = event(0, 0, 0)
+        down = event(3, 0, 80) + event(3, 1, 622) + event(1, 330, 1) + sync
+        up = event(1, 330, 0) + sync
+        for failure in (b'', OSError(19, 'gone')):
+            channel = panel.TouchChannel()
+            with (patch.object(panel.time, 'monotonic', return_value=0) as clock,
+                  patch.object(panel, 'touchscreen_path', side_effect=['event4']*2+['event8']*2),
+                  patch.object(panel.os, 'open', side_effect=[12, 15]),
+                  patch.object(panel.os, 'close') as close,
+                  patch.object(panel.os, 'read', side_effect=[down+b'x', failure, up, down+up]),
+                  patch.object(panel.select, 'select', return_value=([], [], []))):
+                channel.wait(9, 1)
+                self.assertEqual(channel.read(), [])
+                self.assertEqual(channel.read(), [])
+                close.assert_called_once_with(12)
+                clock.return_value = 2
+                channel.wait(9, 1)
+                self.assertEqual(channel.fd, 15)
+                self.assertEqual(channel.read(), [])
+                self.assertEqual(channel.read(), [('tap', (80, 622))])
+
+    def test_wait_failure_preserves_listener_and_discards_input(self):
+        channel = panel.TouchChannel()
+        channel.fd = 17
+        with (patch.object(panel.select, 'select', side_effect=[OSError(9, 'bad fd'), ([9], [], [])]),
+              patch.object(panel.os, 'close') as close):
+            self.assertEqual(channel.wait(9, 1), [9])
+            close.assert_called_once_with(17)
+            self.assertIsNone(channel.fd)
+
+    def test_discovery_change_closes_new_fd(self):
+        channel = panel.TouchChannel()
+        with (patch.object(panel, 'touchscreen_path', side_effect=['event3','event4']),
+              patch.object(panel.os, 'open', return_value=11),
+              patch.object(panel.os, 'close') as close,
+              patch.object(panel.select, 'select', return_value=([], [], []))):
+            channel.wait(9, 1)
+            close.assert_called_once_with(11)
+            self.assertIsNone(channel.fd)
+
+    def test_would_block_keeps_contact(self):
+        channel = panel.TouchChannel()
+        channel.fd = 17
+        with patch.object(panel.os, 'read', side_effect=BlockingIOError):
+            self.assertEqual(channel.read(), [])
+            self.assertEqual(channel.fd, 17)

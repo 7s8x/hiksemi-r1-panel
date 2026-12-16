@@ -73,5 +73,46 @@ class PayloadDefaultsTests(unittest.TestCase):
             self.assertNotIn('r1_rgb_trial', imports)
             self.assertNotIn('r1_rgb_probe', imports)
 
+
+
+class FrameSequenceTests(unittest.TestCase):
+    def test_state_keeps_legacy_format_and_validates_frame_identity(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path=Path(tmp)/'state'
+            publish_state('fans',50,path)
+            self.assertNotIn('frame_id',read_state(path))
+            version='a'*32+'-1'
+            publish_state('fans',50,path,frame_id=version)
+            self.assertEqual(read_state(path)['frame_id'],version)
+            publish_state('fans',50,path,frame_id='invalid')
+            self.assertIsNone(read_state(path))
+
+    def test_mirror_cache_does_not_cross_frames(self):
+        import r1_web as web
+        with patch.object(web,'FRAME_CACHE',None), patch.object(web,'rgb_png',side_effect=[b'one',b'two']):
+            self.assertEqual(web.capture_frame('off','1'),b'one')
+            self.assertEqual(web.capture_frame('off','1'),b'one')
+            self.assertEqual(web.capture_frame('off','2'),b'two')
+
+    def test_reject_stale_frame_before_and_after_capture(self):
+        import r1_web as web
+        from unittest.mock import Mock
+        panel=dict(state='fans',frame_id='a-2')
+        for states,code,reads in (([panel],409,0),([panel,None],503,1),
+                                  ([panel,dict(panel,frame_id='a-3')],503,1),([panel,panel],200,1)):
+            h=Mock(path='/api/frame.png?page=fans&instance='+('a' if reads else 'b'))
+            with patch.object(web,'read_state',side_effect=states),patch.object(web,'capture_frame') as capture:
+                web.Handler.do_GET(h)
+                self.assertEqual(capture.call_count,reads)
+                if code==200:
+                    h._send.assert_called_once_with(200,capture.return_value,'image/png')
+                else:
+                    h._send.assert_not_called()
+                    self.assertEqual(h._json.call_args.args[0],code)
+
+            if reads:
+                capture.assert_called_once_with("fans", "a-2")
+
+
 if __name__ == "__main__":
     unittest.main()

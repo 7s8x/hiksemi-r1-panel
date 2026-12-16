@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 from pathlib import Path
 import socket
 import threading
@@ -79,11 +80,13 @@ class SnapshotCollector:
             self._stop.wait(max(0, self.interval - (time.monotonic() - started)))
 
 
-def publish_state(state: str, brightness: int, path: Path = STATE_FILE):
+def publish_state(state: str, brightness: int, path: Path = STATE_FILE, *, frame_id=None):
     if state not in ("panel", "fans", "console", "off") or not 0 <= brightness <= 100:
         raise ValueError("invalid panel state")
-    data = json.dumps({"state": state, "brightness": brightness,
-                       "updated": time.time()}, separators=(",", ":"))
+    record = {"state": state, "brightness": brightness, "updated": time.time()}
+    if frame_id is not None:
+        record["frame_id"] = frame_id
+    data = json.dumps(record, separators=(",", ":"))
     temporary = path.with_name(f".{path.name}.{os.getpid()}")
     fd = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
     with os.fdopen(fd, "w", encoding="utf-8") as stream:
@@ -95,6 +98,7 @@ def read_state(path: Path = STATE_FILE, max_age: float = 5.0) -> dict | None:
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
         if (data["state"] in ("panel", "fans", "console", "off")
+                and ("frame_id" not in data or re.fullmatch(r"[0-9a-f]{32}-[1-9][0-9]{0,19}", data["frame_id"]))
                 and isinstance(data["brightness"], int)
                 and 0 <= data["brightness"] <= 100
                 and 0 <= time.time() - data["updated"] <= max_age):
