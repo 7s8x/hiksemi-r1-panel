@@ -323,3 +323,67 @@ class WebDomTests(unittest.TestCase):
         values = information_values(demo_data())
         values['SECRET'] = 'should never escape'
         self.assertNotIn('should never escape', json.dumps(project('panel', values, 'mocha')))
+
+
+class LayoutLimits(unittest.TestCase):
+    def test_extreme_text_and_numeric_fields_in_both_themes(self):
+        data = dict(demo_data(), cpu_model="W"*55+" · 128C / 256T",
+                    mem_used=10000, mem_total=10000, cpu=150,
+                    vm_display_names={"VM 100":"W"*30, "VM 111":"测试机"*12},
+                    fans={"fan2_input":20000}, control={"live":True, "mode":"full",
+                    "desired":"full", "remaining":60, "return_to":"low"})
+        data["storage"][1] = (("BAY 1  123456.78TB", "SSD", "--"), -20)
+        info, fans = information_values(data), fan_values(data)
+        self.assertTrue(info["CPU_MODEL"].endswith("… · 128C / 256T"))
+        self.assertLess(info["CPU_MODEL_FONT"], 12)
+        self.assertEqual((info["MEM_USED"], info["MEM_TOTAL"]), ("10000.0", "10000"))
+        self.assertEqual((info["CPU_TEMP"], info["CPU_TEMP_UNIT"]), ("150", "°C"))
+        self.assertEqual((info["D1_DETAIL"], info["D1_TEMP"]), ("123456.78TB SSD", "-20"))
+        self.assertEqual((fans["F2_RPM"], fans["F2_RPM_UNIT"]), ("20000", "RPM"))
+        self.assertIn("60s", fans["FAN_BADGE_TEXT"])
+        for key in ("VM0_NAME", "VM1_NAME"):
+            self.assertTrue(fans[key].endswith("…"))
+            self.assertLessEqual(len(fans[key]), 6)
+        for theme in ("mocha", "latte"):
+            for view, values, render in (("panel", info, render_information), ("fans", fans, render_fans)):
+                self.assertEqual(canonical(applied(view, values, theme)),
+                                 canonical(ET.fromstring(render(data, theme=theme))))
+
+    def test_controls_match_both_templates_and_exclude_edges(self):
+        from r1_panel_repository import fan_button_mode, rgb_button_action
+        for theme in ("mocha", "latte"):
+            page = document_layout(theme)["pages"]["fans"]
+            svg = ET.fromstring(page["svg"])
+            rects = {tuple(int(n.get(k, 0)) for k in ("x","y","width","height"))
+                     for n in svg.iter() if n.tag.endswith("}rect")}
+            self.assertEqual(len(page["controls"]), 6)
+            for i, action in enumerate(("full","high","low","breathe","steady","off")):
+                group, hit = ("Fan", fan_button_mode) if i < 3 else ("Rgb", rgb_button_action)
+                box = page["controls"]["web"+group+action.title()]
+                self.assertIn(tuple(box), rects)
+                x,y,w,h = box
+                self.assertEqual((x,y,w,h), (32+106*(i%3),588 if i<3 else 733,100,52))
+                for p in ((x,y),(x+w-1,y+h-1)):
+                    self.assertEqual(hit(p), action)
+                for p in ((x-1,y),(x,y-1),(x+w,y),(x,y+h)):
+                    self.assertIsNone(hit(p))
+
+    def test_unsafe_control_templates_are_rejected(self):
+        from r1_controls import parse_controls
+        raw = Path(web.__file__).with_name('r1_web_fans_web.svg').read_text()
+        for invalid in (raw.replace("FULL_BUTTON_BG","UNKNOWN"),
+                        raw.replace('x="138" y="588"', 'x="32" y="588"'),
+                        raw.replace('x="138" y="588"', 'x="-1" y="588"'),
+                        raw.replace("HIGH_BUTTON_BG", "FULL_BUTTON_BG")):
+            with self.assertRaises(ValueError):
+                parse_controls(ET.fromstring(invalid))
+
+    def test_identity_retains_topology_through_sampling_and_fitting(self):
+        from r1_host_sampling import cpu_identity
+        info = "model name : " + "W"*100 + "\ncpu cores : 128\n"
+        with patch("r1_host_sampling.Path.read_text", return_value=info), patch(
+                "r1_host_sampling.os.cpu_count", return_value=256):
+            model = cpu_identity()
+        self.assertEqual(len(model), 80)
+        self.assertTrue(model.endswith(" · 128C / 256T"))
+        self.assertTrue(information_values({"cpu_model": model})["CPU_MODEL"].endswith("… · 128C / 256T"))

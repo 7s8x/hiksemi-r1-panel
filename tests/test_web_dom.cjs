@@ -4,7 +4,7 @@ const source=fs.readFileSync(require('node:path').join(__dirname,'../r1_web.html
 const code=source.slice(source.indexOf('// Incremental public SVG:'),source.indexOf('syncTheme().finally'));
 let writes=0,mounts=0,requests=[],timers=new Map(),failure=false,visibility,now=0,nextTimer=0,hold=false,releaseFetch=null;
 function node(){return {firstChild:{set nodeValue(v){this.value=v;writes++}},setAttribute(k,v){writes++},style:{}}}
-const elements={};
+const elements={webHits:{style:{}}};
 for(const id of ['publicPanel','publicFans','webPanel','webFans']){
   elements[id]={style:{},replaceChildren(svg){mounts++;this.svg=svg}};
   elements[id+'Status']={};
