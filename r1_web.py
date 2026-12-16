@@ -222,6 +222,10 @@ def atomic_json(path: Path, record: dict):
             pass
 
 
+from r1_history import History
+HISTORY = History(STATE_DIR / "history-v1.json", atomic_json)
+
+
 def vm_monitor_settings():
     snapshot = read_snapshot()
     inventory = snapshot.get("vm_inventory")
@@ -814,6 +818,17 @@ class Handler(BaseHTTPRequestHandler):
         session = self._session()
         if session is None:
             self._json(401, {"error": "login required"})
+            return
+        if path == "/api/history":
+            cursor = parse_qs(urlsplit(self.path).query).get("after", ["0"])[0]
+            if not cursor.isascii() or not cursor.isdecimal() or len(cursor)>10 or int(cursor)%60:
+                self._json(400, {"error":"invalid minute"})
+                return
+            data = HISTORY.get(int(cursor))
+            if data is None:
+                self._json(503, {"error":"history unavailable"})
+                return
+            self._json(200, data)
             return
         if path == "/api/status":
             panel = read_state()
