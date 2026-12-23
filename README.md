@@ -47,7 +47,7 @@
 
 ## 安装
 
-以下步骤假设部署到 `/root/r1-screen`。所有命令以 root 执行。
+**升级前请先迁移 Web 账号和配置。** 先阅读 [P0 账号迁移](docs/web-p0.md) 和 [P1 写入隔离与回退](docs/web-p1.md)。以下原硬件服务仍使用 `/root/r1-screen` 示例，Web 与控制代理须部署在 root 管理的独立只读目录。
 
 ### 1. 部署代码
 
@@ -94,13 +94,17 @@ install -m 0600 site.example.json /var/lib/r1-panel/site.json
 
 ### 3. 安装 systemd 服务
 
+以下复制命令仅用于全新安装。已有部署请对照现场完整单元逐项合并，保留驱动、站点、端口和环境文件设置。仅升级 Web 时无需替换或重启前屏、温控和采集服务。
+
+安装前先按 [Web 迁移说明](docs/web-p0.md) 准备专用用户、私有目录、精简站点配置及 `/opt/r1-panel/current` 下的程序和虚拟环境。只在 `/root/r1-screen` 放置代码无法启动非特权 Web。
+
 ```sh
-cp r1-panel.service r1-fan-curve.service r1-web.service r1-collector.service /etc/systemd/system/
+cp r1-fan-write.socket r1-fan-write@.service r1-web-control.socket r1-web-control.service r1-panel.service r1-fan-curve.service r1-web.service r1-collector.service /etc/systemd/system/
 systemctl daemon-reload
 systemctl enable r1-panel.service r1-fan-curve.service r1-web.service r1-collector.service
 ```
 
-四个服务的职责与依赖顺序：
+Web 另通过 `r1-web-control.socket` 激活本地代理。代理按需通过 `r1-fan-write.socket` 提交温控设置，写入进程处理一次请求后退出。
 
 - `r1-fan-curve.service` — 温控，最先启动，停止时按传感器、盘位和温度安全条件设置 120 或保留全速，不保证交回 BIOS 自动模式
 - `r1-collector.service` — 共享只读采集，温度/负载每 5 秒、VM 每 60 秒、NVMe 容量每 300 秒、可选群晖容量每 1800 秒；独立于温控
@@ -110,12 +114,12 @@ systemctl enable r1-panel.service r1-fan-curve.service r1-web.service r1-collect
 ### 4. 初始化 Web
 
 ```sh
-/root/r1-screen/.venv/bin/python /root/r1-screen/r1_web.py init
+runuser -u r1-web -- env R1_SITE_CONFIG=/etc/r1-panel/web-site.json /opt/r1-panel/current/.venv/bin/python -E -s -B /opt/r1-panel/current/r1_web.py init
 ```
 
-这一步会在 `/var/lib/r1-web/`（权限 0700）下：
+仅全新安装执行上一步，已有账号按迁移文档处理。初始化会在 `/var/lib/r1-web-private/`（权限 0700）下：
 
-- 首次初始化默认选择 Mocha；已有主题设置保持不变
+- 首次安装由管理员预置 Mocha，已有主题设置保持不变
 - 生成管理员密码摘要，并把**初始密码**写入 `initial-password`（不会打印到终端，需 `cat` 查看）
 - HTTP 初始化不调用 `openssl`；修改密码成功后清理初始密码文件。清理失败会记操作错误，但不回滚已提交的新密码。
 
@@ -131,7 +135,7 @@ cat /run/r1-fan-curve/status.json
 
 浏览器访问 `http://<你的IP>:8080`。默认监听 `0.0.0.0:8080`，允许全部 RFC1918 私网、回环与 CGNAT。此默认来源范围不区分内网用户，管理员密码及防火墙仍须自行维护。IPv6 监听不在本版默认范围。
 
-在 `/var/lib/r1-web/web.env` 设置环境变量（systemd 自动读取；直接执行时也可用 shell 环境变量）：
+在 `/etc/r1-panel/web.env` 设置环境变量（systemd 自动读取；直接执行时也可用 shell 环境变量）：
 
 ```ini
 R1_WEB_ALLOWED=192.168.1.0/24,127.0.0.1/32
@@ -145,9 +149,9 @@ R1_WEB_LOG=0
 
 示例地址仅为配置示意，请填自己的地址。应用不再限制访问域名，域名策略由反向代理管理；仍检查 Host 格式、来源网络、管理员认证及同源请求。使用反代时仅将实际代理来源加入 R1_WEB_TRUSTED_PROXIES，并由代理覆盖 X-Forwarded-Proto/Host。旧 R1_WEB_HOSTS 配置不再使用。
 
-TLS 为可选：先执行 `.venv/bin/python r1_web.py init --tls --tls-name <实际IP或域名>`，再在 systemd override 中设置 `ExecStart` 为带 `serve --tls` 的命令；也可传入 `--cert` 和 `--key` 使用自己管理的证书。自签证书仍需要客户端信任。
+TLS 为可选：全新安装时在第 4 步的非特权初始化命令后追加 `--tls --tls-name <实际IP或域名>`，再在 Web 主单元中设置 `ExecStart` 为带 `serve --tls` 的命令；也可传入 `--cert` 和 `--key` 使用自己管理的证书。自签证书仍需要客户端信任。
 
-Web 最多 32 个活动连接，空闲或读报文超时 15 秒；HTTP/1.1 错误响应关闭连接。TLS 握手也计入连接上限并受超时约束。日志默认 `/var/lib/r1-web/access.log`、0600 权限，单文件 1 MB、3 个备份；不记录正文、Cookie、查询参数或控制台图像。
+Web 最多 32 个活动连接，空闲或读报文超时 15 秒；HTTP/1.1 错误响应关闭连接。TLS 握手也计入连接上限并受超时约束。日志默认 `/var/lib/r1-web-private/access.log`、0600 权限，单文件 1 MB、3 个备份；不记录正文、Cookie、查询参数或控制台图像。
 
 ### 可选：群晖 SATA 占用率
 
@@ -164,6 +168,8 @@ Web 最多 32 个活动连接，空闲或读报文超时 15 秒；HTTP/1.1 错�
 ## 卸载
 
 ### 完全卸载
+
+以下为旧硬件服务清单。使用 P1 时先按 [P1 退出顺序](docs/web-p1.md) 处理新增单元并核对现场目录。
 
 ```sh
 # 1. 先停前屏 —— 它会自动恢复控制台光标、背光与 tty1
@@ -208,7 +214,7 @@ systemctl stop r1-web.service        # 只关 Web，前屏不受影响
 - 两路风扇转速读取与标准/静音双档曲线控制，全速模式 60 秒后回落到原档位
 - RGB 常亮 / 呼吸 / 彩虹 / 颜色，重启后总线重定位正常
 - Web 免登录脱敏双页、登录后管理、改密后旧会话失效
-- 当前源码的 274 项受防护离线测试（`.venv/bin/python -B run_offline_tests.py`），覆盖共享采集、虚拟机监控选择、数据失效、盘位映射、曲线降级及保存回退、Web 与渲染等逻辑；曲线编辑器异步交互另用 `node tests/test_curve_editor.cjs` 与 `node tests/test_rgb_controls.cjs` 验证；镜像按需取图与局部更新分别由 `node tests/test_mirror_polling.cjs`、`node tests/test_web_dom.cjs` 验证
+- 当前源码的 297 项受防护离线测试（`.venv/bin/python -B run_offline_tests.py`），覆盖共享采集、虚拟机监控选择、数据失效、盘位映射、曲线降级及保存回退、Web 与渲染等逻辑；曲线编辑器异步交互另用 `node tests/test_curve_editor.cjs` 与 `node tests/test_rgb_controls.cjs` 验证；镜像按需取图与局部更新分别由 `node tests/test_mirror_polling.cjs`、`node tests/test_web_dom.cjs` 验证
 
 ### 尚未验证
 
@@ -249,6 +255,8 @@ systemctl stop r1-web.service        # 只关 Web，前屏不受影响
 | `r1_svg_painter.py` / `r1_theme.py` | SVG 渲染与主题（Catppuccin Mocha / Latte） |
 | `r1_fan_curve.py` / `r1_fan_control_ipc.py` / `r1_fan_config.py` | 温控曲线、IPC、配置校验 |
 | `r1_rgb_control.py` / `r1_rgb_probe.py` | RGB 控制与定点探测 |
+| `r1_web_ipc.py` / `r1_web_control.py` | 本机 Unix 套接字协议、对端身份检查和控制代理 |
+| `r1_fan_write.py` | 按请求启动的温控配置写入、回执检查及失败恢复 |
 | `r1_web.py` / `r1_web.html` / `r1_web_views.py` / `r1_web_dom.py` | HTTP/HTTPS 服务与共享画面渲染，Web 内联 SVG 局部更新，兼容 SVG／PNG 按需生成 |
 | `r1_storage_usage.py` / `r1_web_capacity.py` | 旧模块兼容导出；实际查询位于 `r1_storage_queries.py`，不单独维护缓存 |
 | `r1_dsm_usage.sh` | DSM 端受限只读容量命令，与主机查询协议配套 |

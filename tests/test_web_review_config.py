@@ -41,7 +41,7 @@ class WebConfigReviewTests(unittest.TestCase):
             root = Path(directory)
             admin, cert, key = [root / name for name in ("admin", "custom.crt", "custom.key")]
             for p in (admin, cert, key): p.write_text("test fixture only")
-            with patch.object(web, "ADMIN_FILE", admin), patch.object(web, "CERT_FILE", root / "missing.crt"), patch.object(web, "KEY_FILE", root / "missing.key"), patch.object(web.ssl, "SSLContext") as context, patch.object(web, "BoundedHTTPServer") as server, patch.object(web, "SnapshotCollector"), patch("sys.argv", ["r1_web.py", "serve", "--tls", "--cert", str(cert), "--key", str(key)]):
+            with patch.object(web, "REMOTE", True), patch("os.geteuid", return_value=501), patch.object(web, "ADMIN_FILE", admin), patch.object(web, "CERT_FILE", root / "missing.crt"), patch.object(web, "KEY_FILE", root / "missing.key"), patch.object(web.ssl, "SSLContext") as context, patch.object(web, "BoundedHTTPServer") as server, patch.object(web, "SnapshotCollector"), patch("sys.argv", ["r1_web.py", "serve", "--tls", "--cert", str(cert), "--key", str(key)]):
                 web.main()
                 context.return_value.load_cert_chain.assert_called_once_with(str(cert), str(key))
                 server.return_value.server_close.assert_called_once()

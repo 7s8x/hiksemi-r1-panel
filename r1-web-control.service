@@ -1,0 +1,33 @@
+[Unit]
+Description=R1 local Web control and history broker
+Requires=r1-web-control.socket
+Wants=r1-fan-write.socket
+After=r1-web-control.socket r1-fan-write.socket
+
+[Service]
+Type=simple
+User=root
+ExecStart=/opt/r1-panel/current/.venv/bin/python -E -s -B /opt/r1-panel/current/r1_web_control.py
+UMask=0077
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectHome=yes
+ProtectSystem=strict
+ReadOnlyPaths=/run
+ReadWritePaths=/var/lib/r1-web
+ReadOnlyPaths=/var/lib/r1-fan-curve
+InaccessiblePaths=-/var/lib/r1-web/admin.json -/var/lib/r1-web/server.key -/var/lib/r1-web/initial-password -/var/lib/r1-web-private -/etc/pve -/etc/r1-panel/web.env
+ReadOnlyPaths=-/var/lib/r1-web/web.env -/var/lib/r1-web/rgb-verified
+# Use the optional default site unless the deployment supplies R1_SITE_CONFIG.
+DevicePolicy=closed
+DeviceAllow=/dev/fb0 r
+CapabilityBoundingSet=
+RestrictAddressFamilies=AF_UNIX
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+ProtectKernelLogs=yes
+RestrictNamespaces=yes
+LockPersonality=yes
+SystemCallFilter=~@mount @reboot @swap @raw-io @debug

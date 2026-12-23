@@ -1,0 +1,12 @@
+[Unit]
+Description=R1 private Web control socket
+
+[Socket]
+ListenStream=/run/r1-web-control.sock
+SocketUser=root
+SocketGroup=r1-web
+SocketMode=0660
+Backlog=16
+
+[Install]
+WantedBy=sockets.target

@@ -1,0 +1,11 @@
+[Unit]
+Description=R1 local fan configuration requests
+
+[Socket]
+ListenStream=/run/r1-fan-write.sock
+Accept=yes
+SocketUser=root
+SocketGroup=root
+SocketMode=0600
+Backlog=4
+MaxConnections=4

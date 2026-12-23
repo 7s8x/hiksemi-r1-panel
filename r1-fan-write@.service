@@ -1,0 +1,31 @@
+[Unit]
+Description=R1 single fan configuration request
+
+[Service]
+Type=exec
+User=root
+StandardInput=socket
+StandardOutput=null
+StandardError=journal
+ExecStart=/opt/r1-panel/current/.venv/bin/python -E -s -B /opt/r1-panel/current/r1_fan_write.py
+RuntimeMaxSec=35
+UMask=0077
+ProtectSystem=strict
+ReadOnlyPaths=/run
+ReadWritePaths=/var/lib/r1-fan-curve
+InaccessiblePaths=-/etc/pve -/var/lib/r1-web -/var/lib/r1-web-private -/run/r1-panel -/run/r1-collector -/run/rrdcached.sock -/var/lib/rrdcached -/run/r1-web-control.sock -/etc/r1-panel
+ProtectHome=yes
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+PrivateDevices=yes
+PrivateNetwork=yes
+PrivateTmp=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_UNIX
+SystemCallFilter=~@mount @reboot @swap @raw-io @debug socket connect bind listen
+RestrictSUIDSGID=yes
+RestrictNamespaces=yes
+LockPersonality=yes
