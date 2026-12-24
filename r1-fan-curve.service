@@ -5,12 +5,13 @@ StartLimitIntervalSec=600
 StartLimitBurst=3
 
 [Service]
-EnvironmentFile=-/var/lib/r1-panel/driver.env
+EnvironmentFile=/var/lib/r1-panel/drivers/%v.env
 Type=simple
 StateDirectory=r1-fan-curve
 StateDirectoryMode=0700
 RuntimeDirectory=r1-fan-curve
 RuntimeDirectoryMode=0700
+ExecStartPre=/root/r1-screen/.venv/bin/python /root/r1-screen/r1_doctor.py --check-driver
 ExecStartPre=/bin/sh /root/r1-screen/load_it87_for_curve.sh
 ExecStart=/root/r1-screen/.venv/bin/python /root/r1-screen/r1_fan_curve.py run --seconds 0
 ExecStopPost=-/root/r1-screen/.venv/bin/python /root/r1-screen/r1_fan_curve.py restore

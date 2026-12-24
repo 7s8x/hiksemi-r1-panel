@@ -9,7 +9,7 @@
 - 同一型号 R1 的 SATA 控制器 PCI 路径也需要安装者核对。`/dev/sdX` 不能作为固定盘位依据；显示顺序固定 NVMe、BAY 1–4。
 - 存储源必须由安装者确认确实归属所显示的 NVMe。容量来自 PVE 及可选 DSM 只读源，不把 raw 盘大小当成客户机可用空间；多盘卷仍不推断单盘用量。
 - 本机 SSH 查询配置仍独立存放于 `storage-usage.json`，不要将其、授权密钥或主机指纹作为发行资产。只读通道要求固定主机指纹、强制命令与最小授权。
-- `driver.env` 由温控 systemd 单元读取，设置 `R1_IT87_MODULE` 和 `R1_IT87_SHA256`；内核升级后重新构建验证，不自动降级检查或使用 force_id。
+- `drivers/%v.env`（旧单内核主文件可继续指定 `driver.env`，迁移见 README）由温控 systemd 单元读取，设置 `R1_IT87_MODULE` 和 `R1_IT87_SHA256`；内核升级后重新构建验证，不自动降级检查或使用 force_id。
 
 ## 数据有效性
 

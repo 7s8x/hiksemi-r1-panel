@@ -5,6 +5,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import subprocess
 
@@ -24,8 +25,32 @@ def check_module(module, expected_sha, *, kernel=None):
         result = subprocess.run(["modinfo", "-F", "vermagic", module], capture_output=True,
                                 text=True, check=True, timeout=3)
         return result.stdout.split()[0] == release
-    except (OSError, subprocess.SubprocessError, IndexError):
+    except (OSError, subprocess.SubprocessError, IndexError, UnicodeError):
         return False
+
+
+DRIVERS = Path("/var/lib/r1-panel/drivers")
+
+
+def check_driver_file(kernel, directory=DRIVERS, legacy=None):
+    """Read the documented two-assignment subset, never source an env file."""
+    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._+-]{0,127}", kernel):
+        return False
+    source = legacy or directory / (kernel + ".env")
+    values = {}
+    try:
+        for line in source.read_text(encoding="utf-8").splitlines():
+            if not line.strip() or line.startswith(("#", ";")):
+                continue
+            key, sep, value = line.partition("=")
+            if not sep or key in values or key not in ("R1_IT87_MODULE", "R1_IT87_SHA256"):
+                return False
+            if not re.fullmatch(r"[A-Za-z0-9_./+-]+", value):
+                return False
+            values[key] = value
+    except (OSError, UnicodeError):
+        return False
+    return check_module(values.get("R1_IT87_MODULE"), values.get("R1_IT87_SHA256"), kernel=kernel)
 
 
 def report():
@@ -60,7 +85,18 @@ def report():
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--check-driver", action="store_true")
+    parser.add_argument("--kernel", action="append", help="exact release to verify, repeatable")
+    paths = parser.add_mutually_exclusive_group()
+    paths.add_argument("--driver-dir", type=Path)
+    paths.add_argument("--driver-file", type=Path, help="explicit legacy driver.env")
     args = parser.parse_args()
+    if args.kernel or args.driver_dir or args.driver_file:
+        if args.check_driver:
+            parser.error("--check-driver verifies the running kernel from the service environment only")
+        checks = {k: check_driver_file(k, args.driver_dir or DRIVERS, args.driver_file)
+                  for k in args.kernel or [os.uname().release]}
+        print(json.dumps(checks, indent=2))
+        return 0 if all(checks.values()) else 1
     if args.check_driver:
         return 0 if check_module(os.environ.get("R1_IT87_MODULE"), os.environ.get("R1_IT87_SHA256")) else 1
     data = report()
