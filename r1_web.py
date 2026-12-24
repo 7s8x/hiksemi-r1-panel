@@ -13,6 +13,8 @@ controller. No framebuffer image is written to disk or logged.
 from __future__ import annotations
 
 import argparse
+import base64
+from r1_web_ipc import call, CurveConflict, CurveUpdateError
 import hashlib
 from http import cookies
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -31,8 +33,8 @@ import time
 from urllib.parse import parse_qs, urlsplit
 import zlib
 
-from r1_fan_config import DEFAULT, PROFILES, bundle_digest, config_path, load, load_profiles, save, validate
-from r1_fan_control_ipc import control_status, request_mode
+from r1_fan_config import DEFAULT, PROFILES, bundle_digest, config_path, load
+from r1_fan_control_ipc import control_status
 from r1_panel_runtime import SnapshotCollector, read_state, request
 import r1_panel_repository as panel_repo
 from r1_panel_repository import HEIGHT, WIDTH, framebuffer_info
@@ -51,12 +53,15 @@ SELECTABLE_THEMES = ("mocha", "latte")
 PUBLIC_READONLY = os.environ.get("R1_WEB_PUBLIC", "1").strip().lower() not in ("0", "off", "false", "no")
 
 
-STATE_DIR = Path("/var/lib/r1-web")
+# Only the HTTP entry point enables IPC. The controller imports local functions.
+REMOTE = __name__ == "__main__"
+SHARED_DIR = Path("/var/lib/r1-web")
+STATE_DIR = Path("/var/lib/r1-web-private")
 ADMIN_FILE = STATE_DIR / "admin.json"
 INITIAL_FILE = STATE_DIR / "initial-password"
 CERT_FILE = STATE_DIR / "server.crt"
 KEY_FILE = STATE_DIR / "server.key"
-RGB_VERIFIED = STATE_DIR / "rgb-verified"
+RGB_VERIFIED = SHARED_DIR / "rgb-verified"
 VM_MONITOR_LOCK = threading.Lock()
 def _load_allowed() -> tuple:
     """Source networks allowed to reach the web service.
@@ -181,7 +186,6 @@ SESSIONS: dict[str, tuple[float, str]] = {}
 FAILURES: dict[str, list[float]] = {}
 AUTH_LOCK = threading.Lock()
 FRAME_LOCK = threading.Lock()
-CONFIG_LOCK = threading.Lock()
 THEME_LOCK = threading.Lock()
 MIRROR_INSTANCE = secrets.token_hex(16)
 FRAME_CACHE: tuple[float, tuple[str, str | None], bytes] | None = None
@@ -223,7 +227,7 @@ def atomic_json(path: Path, record: dict):
 
 
 from r1_history import History
-HISTORY = History(STATE_DIR / "history-v1.json", atomic_json)
+HISTORY = History(SHARED_DIR / "history-v1.json", atomic_json)
 
 
 def vm_monitor_settings():
@@ -258,7 +262,7 @@ def initialize(*, tls=False, tls_name="localhost"):
     STATE_DIR.mkdir(mode=0o700, parents=True, exist_ok=True)
     os.chmod(STATE_DIR, 0o700)
     theme_file = STATE_DIR / "theme.json"
-    if not theme_file.exists():
+    if not REMOTE and not theme_file.exists():
         save_theme("mocha", path=theme_file)
     if not ADMIN_FILE.exists():
         password = secrets.token_urlsafe(24)
@@ -334,6 +338,8 @@ def capture_frame(state: str, frame_id: str | None = None) -> bytes:
 
 def public_snapshot(*, include_vm_names=False) -> dict:
     """Project only display fields; never expose the raw collector document."""
+    if REMOTE:
+        return call("display", include_vm_names)
     source = read_snapshot()
     allowed = ('cpu', 'cpu_usage', 'storage_usage',
                'storage_capacity', 'bay_states', 'cpu_model', 'mem_total',
@@ -368,7 +374,7 @@ def collect_public_frames() -> dict:
     if freshness is not None and not freshness.get('valid'):
         raise RuntimeError('shared display unavailable')
     frames = {"values": {"panel": information_values(data), "fans": fan_values(data)},
-              "theme": load_theme()}
+              "theme": (call("theme") if REMOTE else load_theme())}
     if private_names:
         frames['admin_fans'] = fan_values({**data, 'vm_display_names': private_names})
     frames['groups'] = dict((freshness or {}).get('groups', {}))
@@ -399,7 +405,7 @@ def current_public_frame(*, check_groups=True):
         raise RuntimeError('public display unavailable')
     groups = frames.get('groups')
     if check_groups and groups is not None:
-        health = read_snapshot().get('freshness', {})
+        health = call("health") if REMOTE else read_snapshot().get('freshness', {})
         if not health.get('valid') or health.get('groups', {}) != groups:
             raise RuntimeError('shared display unavailable')
     return frames
@@ -511,10 +517,6 @@ class BoundedHTTPServer(ThreadingHTTPServer):
         _web_log("operation_error request")
 
 
-class CurveConflict(RuntimeError):
-    pass
-
-
 class ProfileCache:
     """Cache only stable, validated disk bundles. Never cache live controller state."""
     def __init__(self):
@@ -561,50 +563,6 @@ class ProfileCache:
 
 
 PROFILE_CACHE = ProfileCache()
-
-
-class CurveUpdateError(RuntimeError):
-    """Safe client-facing outcome; no paths or underlying exception details."""
-
-
-def wait_curve_id(wanted: str, timeout: float = 12) -> bool:
-    deadline = time.monotonic() + timeout
-    while time.monotonic() < deadline:
-        current = control_status()
-        if current["live"] and current.get("curve_id") == wanted:
-            return True
-        time.sleep(0.2)
-    return False
-
-
-def apply_curve(record: dict, profile: str, expected=None) -> tuple[dict, str]:
-    """Serialize edits and confirm both application and any compensating write."""
-    with CONFIG_LOCK:
-        before = load_profiles()  # Reject bad sibling files before any mutation.
-        after = validate(record, profile)
-        wanted = bundle_digest(dict(before, **{profile: after}))
-        previous_id = bundle_digest(before)
-        if expected is not None and expected != previous_id:
-            raise CurveConflict("曲线已被其他操作修改，请重置后再保存")
-        if not control_status()["live"]:
-            raise RuntimeError("fan controller offline")
-        try:
-            save(after, profile=profile)
-            if not wait_curve_id(wanted):
-                raise RuntimeError("curve acknowledgement timed out")
-        except (OSError, RuntimeError, ValueError, KeyError, TypeError):
-            try:
-                save(before[profile], profile=profile)
-                if load(profile=profile) != before[profile]:
-                    raise RuntimeError("curve rollback readback mismatch")
-                if not wait_curve_id(previous_id):
-                    raise RuntimeError("curve rollback acknowledgement timed out")
-            except (OSError, RuntimeError, ValueError, KeyError, TypeError):
-                raise CurveUpdateError("curve update failed; rollback unconfirmed; inspect fan controller") from None
-            raise CurveUpdateError("curve update failed; previous curves restored and acknowledged") from None
-        finally:
-            PROFILE_CACHE.invalidate()
-        return after, wanted
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -778,6 +736,12 @@ class Handler(BaseHTTPRequestHandler):
         return json.loads(payload.decode("utf-8"))
 
     def do_GET(self):
+        try:
+            Handler._get(self)
+        except (OSError, ValueError, RuntimeError):
+            self._json(503, {"error": "service unavailable"})
+
+    def _get(self):
         if not self._allowed():
             return
         path = urlsplit(self.path).path
@@ -788,7 +752,7 @@ class Handler(BaseHTTPRequestHandler):
             self._send(200, FAVICON.read_bytes(), "image/svg+xml")
             return
         if path == "/api/theme":
-            self._json(200, {"theme": load_theme(), "choices": SELECTABLE_THEMES})
+            self._json(200, {"theme": (call("theme") if REMOTE else load_theme()), "choices": SELECTABLE_THEMES})
             return
         if path in ("/public/state.json", "/public/layout.json"):
             if not PUBLIC_READONLY and self._session() is None:
@@ -824,19 +788,23 @@ class Handler(BaseHTTPRequestHandler):
             if not cursor.isascii() or not cursor.isdecimal() or len(cursor)>10 or int(cursor)%60:
                 self._json(400, {"error":"invalid minute"})
                 return
-            data = HISTORY.get(int(cursor))
+            data = call("history", int(cursor)) if REMOTE else HISTORY.get(int(cursor))
             if data is None:
                 self._json(503, {"error":"history unavailable"})
                 return
             self._json(200, data)
             return
         if path == "/api/status":
-            panel = read_state()
-            profiles, version = PROFILE_CACHE.read()
+            if REMOTE:
+                panel, fan, profiles, version, verified = call("status")
+            else:
+                panel, fan = read_state(), control_status()
+                profiles, version = PROFILE_CACHE.read()
+                verified = RGB_VERIFIED.exists()
             known = parse_qs(urlsplit(self.path).query).get("curve_id")
-            result = {"panel": panel, "fan": control_status(), "curve_id": version,
+            result = {"panel": panel, "fan": fan, "curve_id": version,
                       "curve_error": None if version else "curve configuration unavailable",
-                      "rgb_color_enabled": RGB_VERIFIED.exists(), "csrf": session[1]}
+                      "rgb_color_enabled": verified, "csrf": session[1]}
             if panel and "frame_id" in panel:
                 result["panel"] = dict(panel, mirror_instance=MIRROR_INSTANCE,
                                        valid_ms=max(0, int(1000 * (panel["updated"] + 5 - time.time()))))
@@ -845,7 +813,7 @@ class Handler(BaseHTTPRequestHandler):
             self._json(200, result)
         elif path == "/api/vm-monitor":
             with VM_MONITOR_LOCK:
-                settings = vm_monitor_settings()
+                settings = call("vm") if REMOTE else vm_monitor_settings()
             self._json(200, settings)
         elif path == "/api/display-state":
             try:
@@ -853,7 +821,7 @@ class Handler(BaseHTTPRequestHandler):
             except (OSError, RuntimeError, ValueError, TypeError, KeyError):
                 self._json(503, {"error": "display unavailable"})
         elif path == "/api/frame.png":
-            panel = read_state()
+            panel = call("state") if REMOTE else read_state()
             if panel is None:
                 self._json(503, {"error": "panel offline"})
                 return
@@ -866,8 +834,9 @@ class Handler(BaseHTTPRequestHandler):
                         or ("page" in query and query["page"] != [panel["state"]])):
                     self._json(409, {"error": "frame changed"})
                     return
-                image = capture_frame(panel["state"], frame_id)
-                current = read_state()
+                image = (base64.b64decode(call("mirror", panel["state"], frame_id), validate=True)
+                         if REMOTE else capture_frame(panel["state"], frame_id))
+                current = call("state") if REMOTE else read_state()
                 if (not current or current["state"] != panel["state"]
                         or current.get("frame_id") != frame_id):
                     self._json(503, {"error": "frame unavailable"})
@@ -878,7 +847,7 @@ class Handler(BaseHTTPRequestHandler):
                 self._json(503, {"error": "capture unavailable"})
         elif path == "/api/rgb":
             try:
-                response = request({"action": "rgb_state", "value": None})
+                response = call("rgb") if REMOTE else request({"action": "rgb_state", "value": None})
                 self._json(200, response) if response.get("ok") else self._json(503, {"error": "RGB unavailable"})
             except (OSError, ValueError):
                 _web_log("operation_error rgb_read")
@@ -952,14 +921,17 @@ class Handler(BaseHTTPRequestHandler):
                 if body["theme"] not in SELECTABLE_THEMES:
                     raise ValueError("theme is not selectable")
                 with THEME_LOCK:
-                    save_theme(body["theme"])
-                self._json(200, {"ok": True, "theme": load_theme()})
+                    if REMOTE:
+                        call("theme", body["theme"])
+                    else:
+                        save_theme(body["theme"])
+                self._json(200, {"ok": True, "theme": (call("theme") if REMOTE else load_theme())})
             elif path == "/api/vm-monitor":
                 if not isinstance(body, dict) or set(body) not in ({"vmids"}, {"vmids", "labels"}):
                     raise ValueError("invalid VM request")
                 selection = vm_monitor.validate_selection(body["vmids"])
                 with VM_MONITOR_LOCK:
-                    settings = vm_monitor_settings()
+                    settings = call("vm") if REMOTE else vm_monitor_settings()
                     if not settings["available"]:
                         self._json(503, {"error": "虚拟机清单暂不可用，请刷新后重试"})
                         return
@@ -968,12 +940,17 @@ class Handler(BaseHTTPRequestHandler):
                     if not set(selection) <= allowed or not set(labels) <= {str(v) for v in allowed} | set(settings["labels"]):
                         self._json(400, {"error": "虚拟机清单已变化，请刷新后重试"})
                         return
-                    atomic_json(vm_monitor.SELECTION_FILE, {"vmids": list(selection), "labels": labels})
+                    if REMOTE:
+                        call("selection", list(selection), labels)
+                    else:
+                        atomic_json(vm_monitor.SELECTION_FILE, {"vmids": list(selection), "labels": labels})
                 self._json(200, {"ok": True, **settings, "selected": list(selection), "labels": labels})
             elif path == "/api/panel":
                 if not isinstance(body, dict) or set(body) != {"action", "value"}:
                     raise ValueError("invalid panel command")
-                result = request(body)
+                if body["action"] not in ("page", "brightness", "tap"):
+                    raise ValueError("invalid panel action")
+                result = call("panel", body) if REMOTE else request(body)
                 if result.get("ok"):
                     self._json(200, result)
                 else:
@@ -982,10 +959,8 @@ class Handler(BaseHTTPRequestHandler):
                 if (not isinstance(body, dict) or set(body) != {"mode"}
                         or body["mode"] not in ("high", "low", "full", "auto")):
                     raise ValueError("invalid fan mode")
-                if not control_status()["live"]:
-                    raise RuntimeError("fan controller offline")
-                request_mode(body["mode"])
-                self._json(200, {"ok": True, "status": control_status()})
+                status = call("mode", body["mode"])
+                self._json(200, {"ok": True, "status": status})
             elif path == "/api/fan/curves":
                 if (not isinstance(body, dict)
                         or set(body) - {"curve_id"} not in ({"version", "cpu", "drive"},
@@ -998,13 +973,14 @@ class Handler(BaseHTTPRequestHandler):
                 expected = body.get("curve_id")
                 if "curve_id" in body and (not isinstance(expected, str) or not re.fullmatch("[0-9a-f]{16}", expected)):
                     raise ValueError("invalid curve version")
-                after, wanted = apply_curve(record, profile, expected)
+                after, wanted = call("curve", record, profile, expected)
                 self._json(200, {"ok": True, "profiles": {profile: after},
                                  "curves": after, "profile": profile, "curve_id": wanted})
             elif path == "/api/rgb":
                 if not isinstance(body, dict) or set(body) != {"mode", "red", "green", "blue"}:
                     raise ValueError("invalid RGB request")
-                result = request({"action": "rgb", "value": [body[name] for name in ("mode", "red", "green", "blue")]})
+                value = [body[name] for name in ("mode", "red", "green", "blue")]
+                result = call("rgb", value) if REMOTE else request({"action": "rgb", "value": value})
                 self._json(200, result) if result.get("ok") else self._json(400, {"error": "RGB command rejected"})
             else:
                 self._json(404, {"error": "not found"})
@@ -1032,6 +1008,10 @@ def main():
     parser.add_argument("--cert", default=None, help="TLS certificate path (used with --tls)")
     parser.add_argument("--key", default=None, help="TLS private key path (used with --tls)")
     args = parser.parse_args()
+    if os.geteuid() == 0:
+        raise RuntimeError("run Web as r1-web, never root")
+    if not REMOTE:
+        raise RuntimeError("use the standalone Web entry point")
     if args.action == "init":
         initialize(tls=args.tls, tls_name=args.tls_name)
         return

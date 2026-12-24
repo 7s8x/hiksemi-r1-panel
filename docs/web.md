@@ -5,14 +5,13 @@ R1 上的管理服务由 `r1-web.service` 提供，源码入口是 `r1_web.py`�
 ## 架构
 
 ```
-浏览器 ──HTTP(8080, 默认)──> r1_web.py ──root-only unix socket──> r1_panel_next.py（唯一的前屏进程）
-                              │
-                              ├──> r1_fan_control_ipc.py（请求全速/标准/静音、读状态）
-                              ├──> /var/lib/r1-fan-curve/curves.json 与 curves-low.json（标准/静音两档曲线读写）
-                              └──> r1_rgb_control.py（RGB 状态）
+浏览器 → r1-web（普通用户） → 本机 Unix socket → r1-web-control
+                                                   ├── 采集快照与历史摘要
+                                                   ├── 实体屏镜像与前屏控制协议
+                                                   └── 温控写入 → r1-fan-write@（按请求启动）
 ```
 
-关键设计：**Web 进程不直接写 framebuffer，也不直接写 PWM**。所有控制都通过只允许 root 访问的 Unix socket 交给对应进程，Web 只做渲染和转发。
+详见 [P0 权限边界与迁移](web-p0.md) 和 [P1 温控写入隔离](web-p1.md)。Web 不直接打开设备，不直接写温控配置。
 
 ## 访问
 
@@ -25,15 +24,15 @@ R1 上的管理服务由 `r1-web.service` 提供，源码入口是 `r1_web.py`�
 - 若使用 `--tls` 自签证书，首次访问需手动信任。建议先核对指纹：
 
 ```sh
-openssl x509 -in /var/lib/r1-web/server.crt -noout -fingerprint -sha256
+openssl x509 -in /var/lib/r1-web-private/server.crt -noout -fingerprint -sha256
 ```
 
-- 初始管理员密码只写在 `/var/lib/r1-web/initial-password`（root 可读），`init` 时不会打印到终端
+- 初始管理员密码只写在 `/var/lib/r1-web-private/initial-password`（Web 私有），`init` 时不会打印到终端
 - 登录后 8 小时会话；改密成功后所有会话立即失效，需重新登录
 
 ## 本地访问日志
 
-Web 服务默认会写一个轻量访问日志到 `/var/lib/r1-web/access.log`，便于运维排查。出于隐私考虑，日志**只记录时间戳、来源 IP、HTTP 方法、路径与状态码**，并且：
+Web 服务默认会写一个轻量访问日志到 `/var/lib/r1-web-private/access.log`，便于运维排查。出于隐私考虑，日志**只记录时间戳、来源 IP、HTTP 方法、路径与状态码**，并且：
 
 - 自动**剥离 URL 中的查询串**（避免记录会话令牌、密码等敏感参数）；
 - 对 `/api/login`、`/api/password`、`/api/session` 等认证端点**整体脱敏**为 `<redacted>`；
@@ -117,13 +116,13 @@ cat /run/r1-fan-curve/status.json
 
 - Web 有会话、CSRF 校验和来源限制，但这些都是**应用层**措施
 - **PVE 主机防火墙默认没有启用**，应用层限制不能替代网络层访问控制。公网暴露前必须自行配置防火墙或走内网 / VPN
-- 不要把 `/var/lib/r1-web/` 下的 `admin.json`、`server.key`、`initial-password` 提交到仓库或截图外发
+- 不要把 `/var/lib/r1-web-private/` 下的 `admin.json`、`server.key`、`initial-password` 提交到仓库或截图外发
 - `http://127.0.0.1:8766/` 是本机模拟预览，不是生产 Web 的 HTTP 副本，详见 [ui-preview.md](ui-preview.md)
 
 
 ## 本候选的部署配置
 
-HTTP 初始化不需要 openssl；TLS 证书用 `init --tls --tls-name <实际名称>` 显式生成。Web 环境变量可写入 `/var/lib/r1-web/web.env`，由 systemd 单元读取。域名访问配置 `R1_WEB_HOSTS`；反向代理还要配置 `R1_WEB_TRUSTED_PROXIES`，默认不信任转发头。`R1_WEB_PUBLIC=0` 关闭匿名双页图，登录后仍可用。详见主 README。
+HTTP 初始化不需要 openssl；TLS 证书用 `init --tls --tls-name <实际名称>` 显式生成。Web 环境变量可写入 `/etc/r1-panel/web.env`，由 systemd 单元读取。域名访问配置 `R1_WEB_HOSTS`；反向代理还要配置 `R1_WEB_TRUSTED_PROXIES`，默认不信任转发头。`R1_WEB_PUBLIC=0` 关闭匿名双页图，登录后仍可用。详见主 README。
 
 最多 32 个活动连接（含 TLS 握手），15 秒空闲/读超时。畸形 Content-Length、Transfer-Encoding、未消费正文和错误响应不复用连接。改密后清理初始密码文件，清理失败单独记录，不把已生效的改密误报为失败。
 

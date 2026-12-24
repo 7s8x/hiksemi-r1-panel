@@ -1,25 +1,40 @@
 [Unit]
 Description=HIKSEMI R1 local HTTP panel management (optional TLS)
-After=network-online.target r1-panel.service r1-fan-curve.service r1-collector.service
+Requires=r1-web-control.socket
+After=r1-web-control.socket network-online.target r1-panel.service r1-fan-curve.service r1-collector.service
 Wants=network-online.target
 
 Wants=r1-collector.service
 
 [Service]
-EnvironmentFile=-/var/lib/r1-web/web.env
+EnvironmentFile=-/etc/r1-panel/web.env
 Type=simple
-StateDirectory=r1-web
+User=r1-web
+Group=r1-web
+UMask=0077
+StateDirectory=r1-web-private
 StateDirectoryMode=0700
-ExecStart=/root/r1-screen/.venv/bin/python /root/r1-screen/r1_web.py serve
+ExecStart=/opt/r1-panel/current/.venv/bin/python -E -s -B /opt/r1-panel/current/r1_web.py serve
 Restart=on-failure
 RestartSec=5
 NoNewPrivileges=yes
 PrivateTmp=yes
-ProtectHome=read-only
+ProtectHome=yes
 ProtectSystem=strict
-ReadWritePaths=/var/lib/r1-web /var/lib/r1-fan-curve
+ReadOnlyPaths=/run
 DevicePolicy=closed
-DeviceAllow=/dev/fb0 r
+PrivateDevices=yes
+CapabilityBoundingSet=
+ProtectKernelModules=yes
+ProtectKernelTunables=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+ProtectKernelLogs=yes
+RestrictNamespaces=yes
+LockPersonality=yes
+SystemCallFilter=~@mount @reboot @swap @raw-io @debug
+InaccessiblePaths=-/run/r1-fan-write.sock -/run/rrdcached.sock -/var/lib/rrdcached -/var/lib/r1-panel -/var/lib/r1-web -/var/lib/r1-fan-curve -/run/r1-panel -/run/r1-fan-curve -/run/r1-collector -/etc/pve -/var/log/journal -/run/log/journal
+Environment=R1_SITE_CONFIG=/etc/r1-panel/web-site.json
 RestrictAddressFamilies=AF_INET AF_UNIX
 
 [Install]

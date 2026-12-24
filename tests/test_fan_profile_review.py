@@ -10,6 +10,8 @@ from unittest.mock import Mock, patch
 import r1_fan_config as config
 import r1_fan_curve as fan
 import r1_web as web
+import r1_web_control as broker
+import r1_fan_write as writer
 
 
 class ProfileReviewTests(unittest.TestCase):
@@ -92,30 +94,30 @@ class ProfileReviewTests(unittest.TestCase):
 
     def test_bad_sibling_is_rejected_before_save(self):
         self.low.write_text('{broken')
-        with patch.object(web, 'save') as save:
-            with self.assertRaises(ValueError): web.apply_curve(self.after, 'high')
+        with patch.object(writer, 'save') as save:
+            with self.assertRaises(ValueError): writer.apply_curve(self.after, 'high')
         save.assert_not_called()
 
     def test_success_confirms_exact_record_digest(self):
         expected = config.bundle_digest({'high': self.after, 'low': config.DEFAULT})
-        with patch.object(web, 'control_status', return_value={'live': True}), patch.object(web, 'wait_curve_id', return_value=True) as wait:
-            result, actual = web.apply_curve(self.after, 'high')
+        with patch.object(writer, 'control_status', return_value={'live': True}), patch.object(writer, 'wait_curve_id', return_value=True) as wait:
+            result, actual = writer.apply_curve(self.after, 'high')
         wait.assert_called_once_with(expected)
         self.assertEqual(actual, expected)
         self.assertEqual(config.load(), result)
 
     def test_timeout_restores_file_and_waits_for_old_controller_digest(self):
         old_id = config.bundle_digest()
-        with patch.object(web, 'control_status', return_value={'live': True}), patch.object(web, 'wait_curve_id', side_effect=[False, True]) as wait:
+        with patch.object(writer, 'control_status', return_value={'live': True}), patch.object(writer, 'wait_curve_id', side_effect=[False, True]) as wait:
             with self.assertRaisesRegex(web.CurveUpdateError, 'restored and acknowledged'):
-                web.apply_curve(self.after, 'high')
+                writer.apply_curve(self.after, 'high')
         self.assertEqual(config.load(), config.DEFAULT)
         self.assertEqual(wait.call_args.args, (old_id,))
 
     def test_exception_after_write_also_rolls_back(self):
-        with patch.object(web, 'control_status', return_value={'live': True}), patch.object(web, 'wait_curve_id', side_effect=[OSError('status error'), True]):
+        with patch.object(writer, 'control_status', return_value={'live': True}), patch.object(writer, 'wait_curve_id', side_effect=[OSError('status error'), True]):
             with self.assertRaisesRegex(web.CurveUpdateError, 'restored and acknowledged'):
-                web.apply_curve(self.after, 'high')
+                writer.apply_curve(self.after, 'high')
         self.assertEqual(config.load(), config.DEFAULT)
 
     def test_save_readback_exception_after_replace_also_rolls_back(self):
@@ -123,33 +125,33 @@ class ProfileReviewTests(unittest.TestCase):
         def interrupted(record, *, profile):
             real_save(record, profile=profile)
             if record == self.after: raise OSError('readback failed after replace')
-        with patch.object(web, 'save', side_effect=interrupted), patch.object(web, 'control_status', return_value={'live': True}), patch.object(web, 'wait_curve_id', return_value=True):
+        with patch.object(writer, 'save', side_effect=interrupted), patch.object(writer, 'control_status', return_value={'live': True}), patch.object(writer, 'wait_curve_id', return_value=True):
             with self.assertRaisesRegex(web.CurveUpdateError, 'restored and acknowledged'):
-                web.apply_curve(self.after, 'high')
+                writer.apply_curve(self.after, 'high')
         self.assertEqual(config.load(), config.DEFAULT)
 
     def test_failed_rollback_is_reported_as_unconfirmed(self):
-        with patch.object(web, 'control_status', return_value={'live': True}), patch.object(web, 'wait_curve_id', return_value=False):
+        with patch.object(writer, 'control_status', return_value={'live': True}), patch.object(writer, 'wait_curve_id', return_value=False):
             with self.assertRaisesRegex(web.CurveUpdateError, 'rollback unconfirmed'):
-                web.apply_curve(self.after, 'high')
+                writer.apply_curve(self.after, 'high')
 
     def test_rollback_write_failure_does_not_claim_recovery(self):
-        with patch.object(web, 'control_status', return_value={'live': True}), patch.object(web, 'wait_curve_id', return_value=False), patch.object(web, 'save', side_effect=[None, OSError('disk unavailable')]):
+        with patch.object(writer, 'control_status', return_value={'live': True}), patch.object(writer, 'wait_curve_id', return_value=False), patch.object(writer, 'save', side_effect=[None, OSError('disk unavailable')]):
             with self.assertRaisesRegex(web.CurveUpdateError, 'rollback unconfirmed'):
-                web.apply_curve(self.after, 'high')
+                writer.apply_curve(self.after, 'high')
 
     def test_ack_requires_live_status_and_exact_bundle(self):
-        with patch.object(web, 'control_status', side_effect=[
+        with patch.object(writer, 'control_status', side_effect=[
                 {'live': False, 'curve_id': 'wanted'},
                 {'live': True, 'curve_id': 'old'},
-                {'live': True, 'curve_id': 'wanted'}]), patch.object(web, 'time') as clock:
+                {'live': True, 'curve_id': 'wanted'}]), patch.object(writer, 'time') as clock:
             clock.monotonic.side_effect = [0, 0, 1, 2]
-            self.assertTrue(web.wait_curve_id('wanted'))
+            self.assertTrue(writer.wait_curve_id('wanted'))
         self.assertEqual(clock.sleep.call_count, 2)
 
     def test_http_reports_unconfirmed_rollback_without_claiming_restored(self):
         h = self.handler('/api/fan/curves', dict(self.after, profile='high'))
-        with patch.object(web, 'apply_curve', side_effect=web.CurveUpdateError('curve update failed; rollback unconfirmed; inspect fan controller')):
+        with patch.object(web, 'call', side_effect=web.CurveUpdateError('curve update failed; rollback unconfirmed; inspect fan controller')):
             web.Handler.do_POST(h)
         code, result = h._json.call_args.args
         self.assertEqual(code, 503)
@@ -199,7 +201,7 @@ class ProfileReviewTests(unittest.TestCase):
         old = self.status()['curve_id']
         config.save(self.after)
         h = self.handler('/api/fan/curves', dict(config.DEFAULT, profile='high', curve_id=old))
-        with patch.object(web, 'save') as save:
+        with patch.object(writer, 'save') as save, patch.object(web, 'call', side_effect=lambda *args: writer.dispatch(list(args))):
             web.Handler.do_POST(h)
             save.assert_not_called()
         self.assertEqual(h._json.call_args.args[0], 409)
@@ -207,8 +209,9 @@ class ProfileReviewTests(unittest.TestCase):
 
     def test_saved_bundle_invalidates_read_cache(self):
         old = self.status()['curve_id']
-        with patch.object(web, 'control_status', return_value={'live':True}), patch.object(web, 'wait_curve_id', return_value=True):
-            _, version = web.apply_curve(self.after, 'high', old)
+        with patch.object(writer, 'control_status', return_value={'live':True}), patch.object(writer, 'wait_curve_id', return_value=True), \
+                patch.object(broker, 'fan_write', side_effect=writer.dispatch):
+            _, version = broker.dispatch(['curve', self.after, 'high', old])
         self.assertIsNone(web.PROFILE_CACHE.entry)
         self.assertEqual(self.status(old)['curve_id'], version)
 
