@@ -9,7 +9,7 @@ import re
 import shutil
 import subprocess
 
-from r1_site_config import SITE, bay_states, discover_bays
+
 
 
 def check_module(module, expected_sha, *, kernel=None):
@@ -54,6 +54,7 @@ def check_driver_file(kernel, directory=DRIVERS, legacy=None):
 
 
 def report():
+    from r1_site_config import SITE, bay_states, discover_bays
     results = {}
     try:
         results["board"] = Path("/sys/class/dmi/id/board_name").read_text().strip() == "HS-AFS-R1"
@@ -89,7 +90,28 @@ def main():
     paths = parser.add_mutually_exclusive_group()
     paths.add_argument("--driver-dir", type=Path)
     paths.add_argument("--driver-file", type=Path, help="explicit legacy driver.env")
+    parser.add_argument("--check-deployment", action="store_true")
+    parser.add_argument("--site", type=Path)
+    parser.add_argument("--web-site", type=Path)
     args = parser.parse_args()
+    if args.check_deployment:
+        if args.check_driver:
+            parser.error("select only one check")
+        current = os.uname().release
+        directory = args.driver_dir or DRIVERS
+        try:
+            from r1_deployment import audit
+            data, ok = audit(args.site or os.environ.get("R1_SITE_CONFIG", "/var/lib/r1-panel/site.json"),
+                             args.web_site or Path("/etc/r1-panel/web-site.json"),
+                             args.driver_file or directory / "%v.env", current)
+        except (ValueError, OSError):
+            data, ok = {"configuration": False}, False
+        data["drivers"] = {k: check_driver_file(k, directory, args.driver_file)
+                           for k in [current, *(args.kernel or [])]}
+        print(json.dumps(data, indent=2))
+        return 0 if ok and all(data["drivers"].values()) else 1
+    if args.site or args.web_site:
+        parser.error("site overrides require --check-deployment")
     if args.kernel or args.driver_dir or args.driver_file:
         if args.check_driver:
             parser.error("--check-driver verifies the running kernel from the service environment only")

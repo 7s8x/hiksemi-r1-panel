@@ -98,6 +98,8 @@ install -m 0600 site.example.json /var/lib/r1-panel/site.json
 
 ### 3. 安装 systemd 服务
 
+已有部署请先看 [systemd 升级与只读验收](docs/systemd-upgrade.md)。可用 `.venv/bin/python -B r1_doctor.py --check-deployment` 核对发行包、服务入口、站点与驱动。
+
 以下复制命令仅用于全新安装。已有部署请对照现场完整单元逐项合并，保留驱动、站点、端口和环境文件设置。仅升级 Web 时无需替换或重启前屏、温控和采集服务。
 
 安装前先按 [Web 迁移说明](docs/web-p0.md) 准备专用用户、私有目录、精简站点配置及 `/opt/r1-panel/current` 下的程序和虚拟环境。只在 `/root/r1-screen` 放置代码无法启动非特权 Web。
@@ -218,7 +220,7 @@ systemctl stop r1-web.service        # 只关 Web，前屏不受影响
 - 两路风扇转速读取与标准/静音双档曲线控制，全速模式 60 秒后回落到原档位
 - RGB 常亮 / 呼吸 / 彩虹 / 颜色，重启后总线重定位正常
 - Web 免登录脱敏双页、登录后管理、改密后旧会话失效
-- 当前源码的 300 项受防护离线测试（`.venv/bin/python -B run_offline_tests.py`），覆盖共享采集、虚拟机监控选择、数据失效、盘位映射、曲线降级及保存回退、Web 与渲染等逻辑；曲线编辑器异步交互另用 `node tests/test_curve_editor.cjs` 与 `node tests/test_rgb_controls.cjs` 验证；镜像按需取图与局部更新分别由 `node tests/test_mirror_polling.cjs`、`node tests/test_web_dom.cjs` 验证
+- 当前源码的 306 项受防护离线测试（`.venv/bin/python -B run_offline_tests.py`），覆盖共享采集、虚拟机监控选择、数据失效、盘位映射、曲线降级及保存回退、Web 与渲染等逻辑；曲线编辑器异步交互另用 `node tests/test_curve_editor.cjs` 与 `node tests/test_rgb_controls.cjs` 验证；镜像按需取图与局部更新分别由 `node tests/test_mirror_polling.cjs`、`node tests/test_web_dom.cjs` 验证
 
 ### 尚未验证
 
