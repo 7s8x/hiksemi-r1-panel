@@ -134,3 +134,32 @@ class SiteConfigTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class DriverTests(unittest.TestCase):
+    def test_version_pair(self):
+        with TemporaryDirectory() as tmp, patch.object(doctor.subprocess, "run") as run:
+            module = Path(tmp) / "it87.ko"
+            module.write_bytes(b"example")
+            digest = doctor.hashlib.sha256(module.read_bytes()).hexdigest()
+            env = Path(tmp) / "7.0-pve.env"
+            env.write_text(f"R1_IT87_MODULE={module}\nR1_IT87_SHA256={digest}\n")
+            run.return_value.stdout = "7.0-pve SMP"
+            self.assertTrue(doctor.check_driver_file("7.0-pve", Path(tmp)))
+            self.assertFalse(doctor.check_driver_file("7.1-pve", Path(tmp)))
+            self.assertFalse(doctor.check_driver_file("7.1-pve", legacy=env))
+            self.assertTrue(doctor.check_driver_file("7.0-pve", legacy=env))
+
+    def test_no_shell_or_duplicate_keys(self):
+        with TemporaryDirectory() as tmp, patch.object(doctor, "check_module") as check:
+            env = Path(tmp) / "driver.env"
+            for body in ("R1_IT87_MODULE=$(id)", "R1_IT87_MODULE=/a\nR1_IT87_MODULE=/b", "OTHER=x"):
+                env.write_text(body)
+                self.assertFalse(doctor.check_driver_file("7", legacy=env))
+            self.assertFalse(doctor.check_driver_file("../bad", legacy=env))
+            check.assert_not_called()
+
+    def test_driver_service_requires_version(self):
+        service = (Path(doctor.__file__).parent / "r1-fan-curve.service").read_text()
+        self.assertIn("EnvironmentFile=/var/lib/r1-panel/drivers/%v.env", service)
+        self.assertLess(service.index("--check-driver"), service.index("load_it87"))

@@ -77,7 +77,7 @@ python3 -m venv .venv
 
 内核升级后需要重新构建，不能假定旧模块可用。模块来源、构建与许可见 [硬件记录](HARDWARE.md)。本项目不会自动下载或构建驱动，模块加载本身可能写硬件寄存器。
 
-在 `/var/lib/r1-panel/driver.env` 设置审核过的绝对路径 `R1_IT87_MODULE` 和 SHA-256 `R1_IT87_SHA256`；不要照抄其他机器的模块。
+新模板按运行内核选择 `/var/lib/r1-panel/drivers/%v.env`。在对应的 `<uname -r 输出>.env` 中 设置审核过的绝对路径 `R1_IT87_MODULE` 和 SHA-256 `R1_IT87_SHA256`；不要照抄其他机器的模块。
 
 先创建本机配置目录并复制示例（已有配置的升级场景不要覆盖）：
 
@@ -90,7 +90,11 @@ install -m 0600 site.example.json /var/lib/r1-panel/site.json
 
 可选的 `nominal_memory_gib` 用于在 Web 与实体屏显示已确认的装机标称总量。例如，在现有 `site.json` 中加入 `"nominal_memory_gib": 16`，总量就会显示为 `16 GiB`。4、8、12、24 GiB 等机型按实际装机容量填写。省略或设为 `null` 时显示四舍五入后的系统可用总量。标称值低于系统报告值时沿用系统总量，采集缺失时显示 `--`。已用值仍按 `MemTotal − MemAvailable` 计算。
 
-在已有模块路径和校验值审核通过后，将其写入`/var/lib/r1-panel/driver.env`（权限0600），格式为两行`R1_IT87_MODULE=/绝对路径/it87.ko`与`R1_IT87_SHA256=审核后的64位摘要`；不要填示例路径或复制其他机器的模块。先将同一模块路径与校验值作为环境变量传给 `.venv/bin/python r1_doctor.py` 做只读预检；直接运行时不会自动执行 `driver.env`，systemd 则通过服务中的 `EnvironmentFile` 读取它。该命令不加载模块、不写 PWM/RGB，不替代现场验收。
+驱动目录由 root 管理（0700），每份文件权限 0600。只写两行无引号赋值 `R1_IT87_MODULE=/绝对路径/it87.ko` 和 `R1_IT87_SHA256=审核后的64位小写摘要`。实际路径仅使用英文字母、数字、下划线、点、斜杠、加号和短横线。保留旧内核对应文件和模块。
+
+重启前执行 `.venv/bin/python r1_doctor.py --kernel "$(uname -r)" --kernel "$target_kernel"`，将 target_kernel 设为已确认的下一次启动版本。自定义目录附加 `--driver-dir 目录`。任一失败应暂停升级。预检只读，不能证明模块已经加载或可正常控温。完整硬件预检仍需将上述两项作为环境变量传入无参数的 doctor。
+
+**升级注意**：已有单内核部署可保留原主文件中的单一 `EnvironmentFile=/var/lib/r1-panel/driver.env`，用 `--driver-file /var/lib/r1-panel/driver.env` 预检。迁移前分别准备并验证各版本。新模板要求对应文件存在，缺失时禁止借用另一版本，不能直接覆盖现场服务。
 
 ### 3. 安装 systemd 服务
 
@@ -214,7 +218,7 @@ systemctl stop r1-web.service        # 只关 Web，前屏不受影响
 - 两路风扇转速读取与标准/静音双档曲线控制，全速模式 60 秒后回落到原档位
 - RGB 常亮 / 呼吸 / 彩虹 / 颜色，重启后总线重定位正常
 - Web 免登录脱敏双页、登录后管理、改密后旧会话失效
-- 当前源码的 297 项受防护离线测试（`.venv/bin/python -B run_offline_tests.py`），覆盖共享采集、虚拟机监控选择、数据失效、盘位映射、曲线降级及保存回退、Web 与渲染等逻辑；曲线编辑器异步交互另用 `node tests/test_curve_editor.cjs` 与 `node tests/test_rgb_controls.cjs` 验证；镜像按需取图与局部更新分别由 `node tests/test_mirror_polling.cjs`、`node tests/test_web_dom.cjs` 验证
+- 当前源码的 300 项受防护离线测试（`.venv/bin/python -B run_offline_tests.py`），覆盖共享采集、虚拟机监控选择、数据失效、盘位映射、曲线降级及保存回退、Web 与渲染等逻辑；曲线编辑器异步交互另用 `node tests/test_curve_editor.cjs` 与 `node tests/test_rgb_controls.cjs` 验证；镜像按需取图与局部更新分别由 `node tests/test_mirror_polling.cjs`、`node tests/test_web_dom.cjs` 验证
 
 ### 尚未验证
 
