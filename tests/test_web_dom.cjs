@@ -55,3 +55,52 @@ async function advance(ms){const until=now+ms;while(true){const [id,t]=[...timer
   values.id=spec.id='two';await context.refreshWebViews();assert.equal(mounts,4,'new theme/version remounts once');
   console.log('web_incremental_dom=passed');
 })().catch(e=>{console.error(e);process.exitCode=1});
+
+// Run the actual history timer around the collector's 0–8 second write window.
+{
+ const scheduleCode=source.slice(source.indexOf('function schedule(){'),source.indexOf('async function sync(){'));
+ for(const [at,delay] of [[5000,7000],[8000,4000],[12000,60000],[59999,12001]]){
+  const context={active:()=>true,Date:{now:()=>at},timer:null,clearTimeout(){},sync(){},setTimeout:(_,ms)=>ms};
+  vm.runInNewContext(scheduleCode+'\nschedule()',context);
+  assert.equal(context.timer,delay);
+ }
+}
+
+// Execute the history view with synthetic rows, including a missing minute.
+{
+ const historyCode=source.slice(source.indexOf('function elapsed(ms)'),source.indexOf('function draw(){',source.indexOf('function elapsed(ms)')));
+ function element(){
+  return {children:[],dataset:{},append(child){this.children.push(child)},
+   replaceChildren(){this.children=[]},setAttribute(name,value){this[name]=value}};
+ }
+ const view=Object.fromEntries(['events','tc','td','coverage','eventDetail'].map(k=>[k,element()]));
+ const ctx=vm.createContext({
+  $:id=>view[id],document:{createElement:element},stamp:String,date:String,
+  start:1,locked:false,select:i=>ctx.selected=i,
+  rows:[{thermal:{count:99,ms:99}}, {}, {thermal:{count:0,ms:0}}, {thermal:{count:3,ms:750}}]
+ });
+ vm.runInContext(historyCode,ctx);
+ ctx.summarize();
+ assert.equal(view.coverage.textContent,'覆盖 2 / 3 分钟');
+ assert.equal(view.tc.textContent,3);
+ assert.equal(view.td.textContent,750);
+ assert.equal(view.events.children.length,1);
+ const event=view.events.children[0];
+ event.onclick();
+ assert.equal(ctx.selected,3);
+ assert.equal(ctx.locked,true);
+ ctx.highlight(3);
+ assert.equal(event['aria-pressed'],true);
+ ctx.highlight(2);
+ assert.equal(view.eventDetail.textContent,'本分钟无降频');
+ ctx.highlight(1);
+ assert.equal(view.eventDetail.textContent,'降频未采集');
+ ctx.rows.pop();
+ ctx.summarize();
+ assert.equal(view.tc.textContent,0);
+ ctx.rows.pop();
+ ctx.summarize();
+ assert.equal(view.tc.textContent,'—');
+ assert.equal(view.td.textContent,'—');
+ console.log('thermal_history_dom=passed');
+}

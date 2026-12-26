@@ -12,6 +12,7 @@ import threading
 import time
 
 from r1_site_config import SITE
+from r1_thermal import MinuteRecorder
 from r1_command_metrics import ACTIVE_METRICS, CommandMetrics
 from r1_snapshot import empty_display, FAST_FIELDS
 from r1_vm_status import clean_name, monitor_config, valid_vm_id, vm_inventory
@@ -291,12 +292,14 @@ class Collector:
                 ACTIVE_METRICS.reset(token)
                 metrics.flush(final=True)
         thread = threading.Thread(target=worker, daemon=True, name='r1-slow-collector')
+        thermal = MinuteRecorder(self.boot)
         thread.start()
         try:
             while not self.stop_event.is_set():
                 start = self.clock()
                 self.sample_fast()
                 self.publish(path)
+                thermal.tick()
                 self.stop_event.wait(max(0, self.intervals['fast'] - (self.clock() - start)))
         finally:
             self.stop_event.set()

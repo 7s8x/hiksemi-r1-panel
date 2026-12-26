@@ -7,9 +7,10 @@ import subprocess
 import threading
 import time
 from r1_collection import read_snapshot
+from r1_thermal import attach
 
 
-def read_window(start, end):
+def read_window(start, end, cached=()):
     def number(x,hi):
         try: n=float(x)
         except (TypeError,ValueError): return None
@@ -50,6 +51,11 @@ def read_window(start, end):
         t=start+i*60
         if t in usage:cols[2].append(usage[t])
         rows.append(dict(t=t,n=[len(a) for a in cols],avg=[round(sum(a)/len(a),1) if a else None for a in cols],peak=[round(max(a),1) if a else None for a in cols]))
+    # Seed only exact timestamps in the overlap. Fresh journal entries win.
+    for old in cached:
+        if start <= old['t'] < end and 'thermal' in old:
+            rows[(old['t']-start)//60]['thermal'] = old['thermal']
+    attach(rows, start, end)
     snap=read_snapshot()
     current=None
     if snap['freshness']['valid']:
@@ -61,7 +67,7 @@ def read_window(start, end):
 
 
 class History:
-    def __init__(self, path, save, reader=read_window):
+    def __init__(self, path, save, reader=None):
         self.path, self.save, self.reader = path, save, reader
         self.lock = threading.Lock()
         self.data = None
@@ -75,6 +81,11 @@ class History:
         for i, row in enumerate(rows):
             if row['t'] != end-(1440-i)*60 or any(len(row[k]) != 7 for k in ('avg','peak','n')):
                 raise ValueError("invalid minute")
+            if 'thermal' in row:
+                v = row['thermal']
+                if (not isinstance(v, dict) or set(v) != {'count', 'ms'}
+                        or any(type(x) is not int or not 0 <= x < 10**20 for x in v.values())):
+                    raise ValueError('invalid thermal delta')
             for n,a,b in zip(row['n'],row['avg'],row['peak']):
                 if not isinstance(n,int) or n < 0 or (n == 0 and (a is not None or b is not None)) or (
                     n and not (0 <= a <= b and math.isfinite(b))):
@@ -82,7 +93,8 @@ class History:
 
     def get(self, after, now=None):
         now = int(time.time()) if now is None else now
-        end = (now-5)//60*60
+        # Collector samples through second 8. Allow journal delivery before publishing.
+        end = (now-10)//60*60
         if not self.lock.acquire(timeout=1):
             return None
         try:
@@ -98,7 +110,11 @@ class History:
             if (not prev or end > prev['end']) and now >= self.retry:
                 try:
                     start = max(end-86400, prev['end']-120) if prev else end-86400
-                    delta, snapshot = self.reader(start,end)
+                    if self.reader is None:
+                        cached = prev['rows'][-2:] if prev else ()
+                        delta, snapshot = read_window(start, end, cached)
+                    else:
+                        delta, snapshot = self.reader(start, end)
                     rows = ([r for r in prev['rows'] if r['t'] < start] if prev else []) + delta
                     rows = rows[-1440:]
                     self.validate(rows,end)
