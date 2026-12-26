@@ -148,6 +148,34 @@
  #mirror aside{position:static}
  #mirror .glass{width:min(100%,max(195px,calc((100dvh - 395px)*.39167)))}
 }
+#history .thermal{display:grid;grid-template-columns:auto auto 1fr;align-items:center;gap:24px;border:1px solid var(--edge);background:var(--card);border-radius:16px;margin-bottom:14px;padding:15px 20px}
+#history .metric{padding-right:28px;border-right:1px solid var(--edge);min-width:130px}
+#history .metric strong{display:block;font-size:27px;line-height:1.25;margin-top:4px;white-space:nowrap}
+#history .metric:first-child strong,#history .eventTitle{color:var(--pink)}
+#history .eventTitle{display:flex;align-items:center;gap:7px;font-weight:600}
+#history .eventTitle:before{content:"";width:9px;height:9px;transform:rotate(45deg);background:currentColor;border-radius:1px}
+#history .eventTitle small{margin-left:auto;font-weight:400;font-size:12px}
+#history #events{display:flex;flex-wrap:wrap;gap:6px;margin-top:9px}
+#history #events button{font-size:13px;padding:6px 10px;color:var(--fg);border:1px solid transparent}
+#history #events button:hover,#history #events button[aria-pressed=true]{border-color:var(--pink);color:var(--pink);background:color-mix(in srgb,var(--pink) 10%,transparent)}
+#history #events em{font-style:normal;color:var(--pink);margin-left:6px}
+#history #eventDetail{color:var(--pink);font-weight:600}
+#history .thermal[hidden],#history:not(.ready) .thermal{display:none}
+#history #range{flex-wrap:nowrap;gap:0}
+#history .thermal .unit{font-size:14px}
+@media(max-width:940px){
+#history .thermal{grid-template-columns:1fr 1fr;gap:12px;padding:14px}
+#history .metric{padding:0;min-width:0}
+#history .metric:nth-child(2){border:0}
+#history .eventBox{grid-column:1/-1;border-top:1px solid var(--edge);padding-top:10px}
+#history #events button{padding:7px 9px}
+#history .eventTitle{flex-wrap:wrap}
+#history #range button{padding:7px 9px}
+}
+@media(max-width:480px){#history .tools .right{gap:7px}#history #range button,#history #mode button{font-size:12px;padding:8px 6px}#history article{padding:13px 12px 8px}#history .eventTitle small{font-size:11px}#history #readout{padding:10px 12px}#history .plot text{font-size:10px}}
+#history #events{max-height:108px;overflow:auto}
+#history .eventBox{min-width:0}
+@media(max-width:480px){#history #events button{flex:1 0 28%;font-size:12px;padding:7px 3px}#history #events em{margin-left:4px}#history #readout .right{flex-wrap:wrap}#history #time{font-size:12px}}
 </style>
 </head>
 <body>
@@ -166,10 +194,16 @@
 <section hidden id="history"><div id="demo" role="status">正在读取历史记录…</div>
 <div class="hrow tools"><div><h2>历史趋势</h2><p id="dates"></p></div><div class="right">
 <nav aria-label="分钟统计" id="mode"><button data-v="avg">均值</button><button data-v="peak">峰值</button></nav>
-<nav aria-label="时间范围" id="range"><button data-v="1">1 小时</button><button data-v="6">6 小时</button><button data-v="24">24 小时</button></nav></div></div>
-<div class="hrow" id="readout"><div class="right"><b id="time"></b><small id="count"></small><button id="reset">回到末尾</button></div><button id="jump"></button></div>
+<nav aria-label="时间范围" id="range"><button data-v="1">1 小时</button><button data-v="6">6 小时</button><button data-v="12">12 小时</button><button data-v="24">24 小时</button></nav></div></div>
+<div class="thermal">
+ <div class="metric"><small>已记录降频次数</small><strong id="tc"></strong></div>
+ <div class="metric"><small>已记录降频时长</small><strong id="td"></strong></div>
+ <div class="eventBox"><div class="eventTitle">降频事件<small id="coverage"></small></div>
+ <div id="events" aria-label="按分钟定位降频事件"></div></div>
+</div>
+<div class="hrow" id="readout"><div class="right"><b id="time"></b><small id="count"></small><span id="eventDetail"></span><button id="reset">回到末尾</button></div><button id="jump"></button></div>
 <div id="grid"></div>
-<footer><p id="snap"></p>北京时间 · PVE RRD 提供每分钟 CPU 占用，切换峰值时仍为分钟值。温控日志提供 CPU 最高传感器、盘位最高温（不含 NVMe）、转速和已应用 PWM。断线为缺测。<br>移动指针可联动查看，点击或轻触锁定时刻，点击图外或按 Esc 解锁，方向键可逐分钟查看。所有设置仅在本页生效。</footer>
+<footer><p id="snap"></p>粉色菱形标记出现热降频的分钟。按 CPU 封装计数器增量统计，不叠加各核心。分钟边界可能偏移数秒，缺测不计入汇总。点击时间定位，按 Esc 解锁。<br>北京时间 · PVE RRD 提供每分钟 CPU 占用，切换峰值时仍为分钟值。温控日志提供 CPU 最高传感器、盘位最高温（不含 NVMe）、转速和已应用 PWM。断线为缺测。<br>移动指针可联动查看，点击或轻触锁定时刻，点击图外或按 Esc 解锁，方向键可逐分钟查看。所有设置仅在本页生效。</footer>
 </section>
 <section id="curves" hidden>   <div class="card"><h2>温控曲线 · <select id="curveProfile"><option value="high">标准档</option><option value="low">静音档</option></select></h2><p class="hint">标准档不得低于已验证安全基准；静音档可更平缓，但输出仍不低于 47%（PWM 120），且须在紧急温度前达到 100%。两档分别保存、互不影响。横轴为温度 °C，纵轴为风扇输出百分比（0%–100%）。拖动彩色节点，或在下方精确输入；橙色虚线为不得低于的安全基准。CPU 95°C、磁盘 60°C 前必须达到 100%。CPU 曲线控制 CPU 风扇，磁盘曲线控制机箱风扇；CPU 超过 80°C 时机箱风扇辅助提速，95°C 时两路全速。</p><div class="curve-editor"><h3>CPU</h3><svg id="cpuPlot" class="curve-plot" viewBox="0 0 520 300" role="img" aria-label="CPU 温度和风扇输出百分比曲线"></svg><div class="curve-key"><span class="draft">● 当前草稿</span><span class="baseline">┄ 已验证基准</span></div><div id="cpuNote" class="curve-note"></div><div class="curvehead"><span>温度 °C</span><span>输出 %</span><span></span></div><div id="cpuCurve"></div><button data-add="cpu">增加节点</button></div><div class="curve-editor"><h3>磁盘</h3><svg id="drivePlot" class="curve-plot" viewBox="0 0 520 300" role="img" aria-label="磁盘温度和风扇输出百分比曲线"></svg><div class="curve-key"><span class="draft">● 当前草稿</span><span class="baseline">┄ 已验证基准</span></div><div id="driveNote" class="curve-note"></div><div class="curvehead"><span>温度 °C</span><span>输出 %</span><span></span></div><div id="driveCurve"></div><button data-add="drive">增加节点</button></div><div class="row"><button id="saveCurves" class="primary">校验并保存曲线</button><button id="resetCurves">撤销未保存修改</button></div><div id="curveMessage" class="status"></div></div></section>
 <section id="mirror" hidden aria-label="实体屏镜像">
@@ -527,11 +561,58 @@ const charts=groups.map(([title,unit,max,series],j)=>{
  svg.onkeydown=e=>{if(e.key==='ArrowLeft'||e.key==='ArrowRight'){e.preventDefault();locked=true;select(Math.max(start,Math.min(1439,pos+(e.key==='ArrowLeft'?-1:1))))}};
  return {el,svg,keys,series,unit,max,j};
 });
+function elapsed(ms){
+ if(ms<1000)return [ms,'ms'];
+ if(ms<60000)return [+(ms/1000).toFixed(3),'秒'];
+ return [Math.floor(ms/60000)+' 分 '+(ms%60000/1000).toFixed(1),'秒'];
+}
+function metric(id,value,unit){
+ const el=$(id);el.textContent=value;
+ if(value==='—')return;
+ const u=document.createElement('span');u.className='unit';u.textContent=unit;el.append(u);
+}
+let marked=[];
+function summarize(){
+ let n=0,ms=0,covered=0;marked=[];
+ const events=$('events');events.replaceChildren();
+ for(let i=start;i<rows.length;i++){
+  const v=rows[i].thermal;
+  if(!v)continue;
+  covered++;n+=v.count;ms+=v.ms;
+  if(v.count||v.ms)marked.push(i);
+ }
+ metric('tc',covered?n:'—','次');
+ metric('td',...(covered?elapsed(ms):['—','']));
+ $('coverage').textContent='覆盖 '+covered+' / '+(rows.length-start)+' 分钟';
+ if(!marked.length){
+  events.textContent=covered?'已采集时段内未记录降频':'该时段没有降频数据';return;
+ }
+ for(const i of marked){
+  const v=rows[i].thermal,b=document.createElement('button');
+  b.dataset.minute=i;b.textContent=stamp(i);
+  const em=document.createElement('em');em.textContent=v.count+' 次';b.append(em);
+  b.title=date(i)+' · '+elapsed(v.ms).join(' ');
+  b.onclick=()=>{locked=true;select(i)};
+  events.append(b);
+ }
+}
+function marks(X,h){
+ return marked.map(i=>{
+  const x=X(i);
+  return '<g transform="translate('+x+',0)" fill="var(--pink)"><path d="M0 12v'+h+'" stroke="var(--pink)" stroke-opacity=".48" stroke-dasharray="2 3"/><path d="M0 1l5 5-5 5-5-5Z"/></g>';
+ }).join('');
+}
+function highlight(i){
+ const v=rows[i].thermal;
+ $('eventDetail').textContent=!v?'降频未采集':v.count||v.ms?'降频 '+v.count+' 次 · '+elapsed(v.ms).join(' '):'本分钟无降频';
+ for(const b of $('events').children)b.setAttribute('aria-pressed',+b.dataset.minute===i);
+}
+
 function draw(){
  if(!active()||!rows.length)return;
- start=1440-60*hours;
+ start=1440-60*hours; summarize();
  const valid=rows.slice(start).filter(r=>r.n.every(Boolean));
- $('dates').textContent=date(start)+' – '+date(1439)+'　·　全项有效 '+valid.length+' / '+(1440-start)+' 分钟';
+ $('dates').textContent=date(start)+' – '+date(1439)+'　·　基础指标 '+valid.length+' / '+(1440-start)+' 分钟';
  const highest=Math.max(...rows.slice(start).map(t=>t.peak[0]??-1));
  peakAt=rows.findIndex((r,i)=>i>=start&&r.peak[0]===highest);
  $('jump').hidden=peakAt<0;if(peakAt>=0)$('jump').textContent='CPU 最高 '+rows[peakAt].peak[0]+'°C　'+stamp(peakAt)+' ↗';
@@ -559,12 +640,12 @@ function draw(){
  }
  html+='<defs><linearGradient id="'+id+'" x2="0" y2="1"><stop stop-color="'+color+'" stop-opacity=".22"/><stop offset="1" stop-color="'+color+'" stop-opacity="0"/></linearGradient></defs><path fill="url(#'+id+')" d="'+fill+'"/><path fill="none" stroke="'+color+'" stroke-dasharray="'+(j===3&&a===1?'5 4':'none')+'" stroke-width="'+(hours===24?1.2:1.85)+'" stroke-linejoin="round" d="'+lines+'"/>';
  });
- svg.innerHTML=html+'<g class="cursor"></g>';
+ svg.innerHTML=html+(j<2?marks(X,h):'')+'<g class="cursor"></g>';
  }
  select(pos);
 }
 function select(i){
- pos=i;const r=rows[i];
+ pos=i;const r=rows[i];highlight(i);
  $('reset').textContent=locked?'解锁 · Esc':'回到末尾';
  $('time').textContent=(locked?'已锁定 ':i===1439?'末尾 ':'')+date(i);
  $('count').textContent=('温控样本 '+Math.min(...r.n.filter((_,k)=>k!==2))+' · RRD '+(r.n[2]?'1':'缺测'))+' · '+(mode==='avg'?'分钟均值':'各项分钟峰值');
@@ -595,7 +676,8 @@ for(const b of $('mode').children)b.onclick=()=>{mode=b.dataset.v;draw()};
 let busy=false,timer;
 function schedule(){
  clearTimeout(timer);
- if(active())timer=setTimeout(sync, (65000-Date.now()%60000-1)%60000+1);
+ // History closes at second 10 on the server. Poll at second 12.
+ if(active())timer=setTimeout(sync, (12000-Date.now()%60000+60000)%60000||60000);
 }
 async function sync(){
  if(!active()||busy)return;
