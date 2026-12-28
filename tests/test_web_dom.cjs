@@ -29,7 +29,38 @@ const flush=()=>new Promise(resolve=>setImmediate(resolve));
 async function advance(ms){const until=now+ms;while(true){const [id,t]=[...timers].sort((a,b)=>a[1].due-b[1].due)[0]||[];
  if(!t||t.due>until)break;now=t.due;timers.delete(id);t.f();await flush()}now=until;await flush()}
 
+async function testMemory(){
+  const controls={},calls=[];
+  let saved=16,fail=false,detected=15.2;
+  const ctx={$:id=>controls[id]??={},async api(path,body){
+    assert.equal(path,'/api/memory');
+    if(fail)throw Error('unavailable');
+    if(body){saved=body.nominal_memory_gib;calls.push(saved)}
+    return {detected_gib:detected,auto_gib:detected===null?null:15,nominal_memory_gib:saved};
+  }};
+  vm.runInNewContext(source.slice(source.indexOf('// Memory display preference'),source.indexOf('let vmDraftRows')),ctx);
+  await ctx.loadMemory();
+  const {memoryMode:mode,memoryGiB:input,memorySave:save,memoryReload:reload}=controls;
+  assert.equal(mode.value,'manual');assert.equal(input.value,16);
+  for(const value of ['','8','16.5','10001']){input.value=value;await save.onclick()}
+  assert.equal(calls.length,0);
+  input.value='32';await save.onclick();
+  mode.value='auto';mode.onchange();assert.equal(input.disabled,true);
+  await save.onclick();assert.equal(input.value,15);
+  assert.deepEqual(calls,[32,null]);
+  mode.value='manual';mode.onchange();assert.equal(input.value,16);
+  fail=true;await save.onclick();assert.equal(save.disabled,true);
+  fail=false;await reload.onclick();assert.equal(mode.value,'auto');
+  assert.equal(save.disabled,false);
+  detected=null;saved=32;await reload.onclick();
+  assert.equal(input.disabled,true);assert.equal(save.disabled,true);
+  mode.value='auto';mode.onchange();
+  assert.equal(save.disabled,false);await save.onclick();
+  assert.equal(input.value,'');assert.deepEqual(calls,[32,null,null]);
+}
+
 (async()=>{
+  await testMemory();
   await context.refreshWebViews();assert.equal(mounts,2);assert.equal(writes,4);
   assert.equal(requests.filter(u=>u.includes('layout')).length,1);
   await context.refreshWebViews();assert.equal(mounts,2);assert.equal(writes,4,'unchanged values produce no DOM writes');

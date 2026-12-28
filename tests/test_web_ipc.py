@@ -6,6 +6,7 @@ from pathlib import Path
 import socket
 import struct
 from contextlib import closing
+from tempfile import TemporaryDirectory
 import time
 import unittest
 from unittest.mock import patch, Mock
@@ -17,6 +18,87 @@ from test_web_hardening import serving
 
 
 class SeparationTests(unittest.TestCase):
+    def test_memory_override_inheritance_and_write_failure(self):
+        key = "nominal_memory_gib"
+        with (TemporaryDirectory() as tmp,
+              patch.object(web.memory_display, "PREFERENCE", Path(tmp) / "memory.json") as path,
+              patch.object(web, "read_snapshot", return_value={"mem_total": 15.2})):
+            self.assertNotIn(key, broker.dispatch(["memory"]))
+            for raw in (b'\xff', b'[]', b'{"nominal_memory_gib":false}',
+                        b'{"nominal_memory_gib":16,"extra":1}',
+                        b'{"nominal_memory_gib":16}' + b' ' * 256):
+                path.write_bytes(raw)
+                self.assertNotIn(key, broker.dispatch(["memory"]))
+            broker.dispatch(["memory", {key: None}])
+            self.assertIsNone(broker.dispatch(["memory"])[key])
+            with patch.object(web.os, "replace", side_effect=OSError("write failed")):
+                with self.assertRaises(OSError):
+                    broker.dispatch(["memory", {key: 16}])
+            self.assertIsNone(broker.dispatch(["memory"])[key])
+            self.assertEqual(list(path.parent.iterdir()), [path])
+
+    def test_memory_admin_and_controller(self):
+        from dataclasses import replace
+        from r1_display_refresh import DisplayRefresh
+        from r1_web_views import information_values
+        from ui_preview import demo_data
+
+        data = {**demo_data(), "mem_total": 15.2, "mem_used": 2.4}
+        site = replace(web.SITE, nominal_memory_gib=16)
+        with (TemporaryDirectory() as tmp, serving() as server,
+              patch.object(web.memory_display, "PREFERENCE", Path(tmp) / "memory.json"),
+              patch.object(web, "SITE", site), patch("r1_web_views.SITE", site),
+              patch.object(web, "read_snapshot", return_value=data),
+              patch.object(web, "control_status", return_value={}),
+              patch.object(web, "request", return_value={}),
+              patch.dict(web.SESSIONS, {"test": (time.time()+60, "csrf")}, clear=True),
+              patch("r1_display_refresh.paint_svg") as paint):
+            origin = f"http://127.0.0.1:{server.server_port}"
+            admin = {"Cookie": "r1session=test", "Origin": origin, "Content-Type": "application/json"}
+            write = {**admin, "X-R1-CSRF": "csrf"}
+
+            def send(headers, body=None, expected=200):
+                with closing(http.client.HTTPConnection(*server.server_address, timeout=2)) as conn:
+                    conn.request("GET" if body is None else "POST", "/api/memory",
+                                 None if body is None else json.dumps(body), headers)
+                    reply = conn.getresponse()
+                    self.assertEqual(reply.status, expected)
+                    return json.loads(reply.read())
+
+            key = "nominal_memory_gib"
+            path = web.memory_display.PREFERENCE
+            panel = DisplayRefresh()
+            send({}, expected=401)
+            send({"Origin": origin, "Content-Type": "application/json"}, {key: 32}, 401)
+            send(admin, {key: 32}, 403)
+            self.assertEqual(send(admin)[key], 16)
+            for record in ({}, {key: 16, "path": "x"}, *({key: v} for v in
+                           (False, 0, -1, 8, 15.5, 10001, "16", [], {}))):
+                send(write, record, 400)
+                with self.assertRaises(ValueError):
+                    broker.dispatch(["memory", record])
+            self.assertFalse(path.exists())
+            self.assertTrue(panel.refresh(None, data, "panel", Mock()))
+            for value, display in ((32, "32"), (None, "15"), (16, "16")):
+                with (patch.object(web, "REMOTE", True),
+                      patch.object(web, "call", side_effect=lambda *args: broker.dispatch(list(args)))):
+                    self.assertEqual(send(write, {key: value})[key], value)
+                    self.assertEqual(send(admin)[key], value)
+                self.assertEqual(json.loads(path.read_text()), {key: value})
+                self.assertEqual(path.stat().st_mode & 0o777, 0o600)
+                snapshot = broker.dispatch(["display", True])
+                values = information_values(snapshot)
+                self.assertEqual((values["MEM_TOTAL"], values["MEM_USED"]), (display, "2.4"))
+                self.assertTrue(panel.refresh(None, data, "panel", Mock()))
+                self.assertEqual(paint.call_args.args[1], web.render_values(
+                    "panel", information_values({**data, key: value}), None))
+            path.write_text("broken")
+            self.assertEqual(send(admin)[key], 16)
+            data["mem_total"] = None
+            send(write, {key: 32}, 400)
+            self.assertIsNone(send(write, {key: None})[key])
+            self.assertEqual(information_values(web.public_snapshot())["MEM_TOTAL"], "--")
+
     def test_root_cannot_start_web_or_init(self):
         for action in ("serve", "init"):
             with patch("sys.argv", ["web", action]), patch("os.geteuid", return_value=0), \

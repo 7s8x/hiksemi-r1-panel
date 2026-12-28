@@ -37,6 +37,27 @@ def canonical(root):
 
 
 class WebDomTests(unittest.TestCase):
+    def test_memory_preview_both_themes(self):
+        import ui_preview
+        from test_web_hardening import serving
+
+        with patch.object(ui_preview, 'preview_memory', 16), serving(ui_preview.Handler) as server:
+            base = f'http://127.0.0.1:{server.server_port}'
+            headers = {'Origin': base, 'X-R1-CSRF': 'local-preview', 'Content-Type': 'application/json'}
+            with urlopen(base + '/manage', timeout=2) as response:
+                self.assertIn('id="memorySave"', response.read().decode())
+            for nominal, shown in ((16, '16'), (None, '15'), (32, '32')):
+                body = json.dumps({'nominal_memory_gib': nominal}).encode()
+                with urlopen(Request(base + '/api/memory', body, headers), timeout=2) as response:
+                    self.assertEqual(json.load(response)['nominal_memory_gib'], nominal)
+                for theme in ('mocha', 'latte'):
+                    with urlopen(base + '/panel.svg?theme=' + theme, timeout=2) as response:
+                        self.assertIn('10.4 / ' + shown + ' GiB', ''.join(ET.fromstring(response.read()).itertext()))
+                    for route in ('/api/display-state', '/public/state.json'):
+                        with urlopen(base + route + '?theme=' + theme, timeout=2) as response:
+                            panel = json.load(response)['pages']['panel']
+                            self.assertIn(' / ' + shown + ' GiB', panel)
+
     def test_nominal_memory_matches_svg_and_dom_without_changing_usage(self):
         from r1_site_config import SiteConfig
 
