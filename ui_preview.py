@@ -12,11 +12,14 @@ from r1_web_views import information_values, fan_values
 from r1_web_views import render_information, render_fans
 from r1_fan_config import DEFAULT
 from r1_vm_status import validate_labels
+import r1_memory_display
 
 ROOT = Path(__file__).resolve().parent
 VM_IDS = (100, 111, 200)
 preview_selection = VM_IDS
 preview_labels = {}
+preview_memory = 16
+PREVIEW_TOTAL = 15.2
 VM_NAMES = {"100": "Synology", "111": "OpenWrt", "200": "Home Assistant"}
 preview_lock = Lock()
 
@@ -54,6 +57,7 @@ def demo_data():
 
 def preview_data():
     data = demo_data()
+    data.update(mem_total=PREVIEW_TOTAL, nominal_memory_gib=preview_memory)
     data["cpu_usage"] = 64
     data["fans"].update(pwm2=120, pwm3=245)
     data["storage_usage"][1:4] = [42, 78, 96]
@@ -80,8 +84,8 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers(); self.wfile.write(payload)
 
     def do_POST(self):
-        global preview_selection, preview_labels
-        if self.path != "/api/vm-monitor":
+        global preview_selection, preview_labels, preview_memory
+        if self.path not in ("/api/vm-monitor", "/api/memory"):
             return self._json(403, {"error": "模拟预览不支持设备或账户操作"})
         authority = f"127.0.0.1:{self.server.server_port}"
         if (self.headers.get("Host") != authority or self.headers.get("Origin") != f"http://{authority}"
@@ -92,6 +96,15 @@ class Handler(BaseHTTPRequestHandler):
             if not 0 < length <= 1024:
                 raise ValueError
             data = json.loads(self.rfile.read(length))
+            if self.path == "/api/memory":
+                if not r1_memory_display.valid(data):
+                    return self._json(400, {"error": "容量格式无效"})
+                value = data["nominal_memory_gib"]
+                if value is not None and value < PREVIEW_TOTAL:
+                    return self._json(400, {"error": "容量低于系统读数"})
+                preview_memory = value
+                return self._json(200, {"ok": True, "detected_gib": PREVIEW_TOTAL,
+                                        "auto_gib": round(PREVIEW_TOTAL), **data})
             values = data["vmids"]
             labels = validate_labels(data.get("labels", {}))
             if (not isinstance(values, list) or len(values) > len(VM_IDS)
@@ -117,13 +130,16 @@ class Handler(BaseHTTPRequestHandler):
             source = preview_web_source().replace("fetch('/api/theme',", "fetch('/api/theme?theme=" + theme + "',").replace("'/public/state.json'", "'/public/state.json?theme=" + theme + "'").replace("'/public/layout.json'", "'/public/layout.json?theme=" + theme + "'").replace("'/api/display-state'", "'/api/display-state?theme=" + theme + "'")
             if parsed.path == "/manage":
                 source = source.replace("api('/api/status')", "api('/api/status?preview=1')")
-                source = source.replace("实体屏实时镜像 · 风扇与灯光设置", "本机模拟 · 仅测试虚拟机监控 · 不连接 PVE")
+                source = source.replace("<h1>R1 前屏管理</h1>", "<h1>本机模拟 · 不连接 PVE</h1>")
             payload = source.encode()
             mime = "text/html; charset=utf-8"
         elif parsed.path == "/api/status" and parsed.query == "preview=1":
             return self._json(200, {"csrf": "local-preview", "panel": None,
                                     "fan": {"live": False}, "curves": DEFAULT,
                                     "rgb_color_enabled": False})
+        elif parsed.path == "/api/memory":
+            return self._json(200, {"detected_gib": PREVIEW_TOTAL, "auto_gib": round(PREVIEW_TOTAL),
+                                    "nominal_memory_gib": preview_memory})
         elif parsed.path == "/api/vm-monitor":
             return self._json(200, preview_vm_settings())
         elif parsed.path == "/api/rgb":
@@ -146,7 +162,7 @@ class Handler(BaseHTTPRequestHandler):
                        "<style>body{background:#313244;color:#cdd6f4;font:16px sans-serif}a{color:#89dceb}"
                        ".pages{display:flex;gap:24px;flex-wrap:wrap}img{width:376px;height:960px}</style>"
                        "<h2>本地模拟预览</h2><p>演示数值 · 不连接 R1 · 不控制硬件</p>"
-                       "<p><a href='/manage'>测试虚拟机监控设置</a></p>"
+                       "<p><a href='/manage'>测试虚拟机监控与内存容量设置</a></p>"
                        "<p><a href='/?theme=mocha'>Mocha</a> · <a href='/?theme=latte'>Latte</a></p>"
                        f"<div class=pages><img src='/panel.svg?theme={theme}' alt=信息页>"
                        f"<img src='/fans.svg?theme={theme}' alt=风扇页></div>").encode()

@@ -46,6 +46,7 @@ from r1_svg_painter import paint_svg
 from r1_public_frames import PngCache
 from r1_theme import load_theme, save_theme
 from r1_site_config import SITE
+import r1_memory_display as memory_display
 import r1_vm_status as vm_monitor
 
 
@@ -63,6 +64,7 @@ CERT_FILE = STATE_DIR / "server.crt"
 KEY_FILE = STATE_DIR / "server.key"
 RGB_VERIFIED = SHARED_DIR / "rgb-verified"
 VM_MONITOR_LOCK = threading.Lock()
+MEMORY_LOCK = threading.Lock()
 def _load_allowed() -> tuple:
     """Source networks allowed to reach the web service.
 
@@ -115,7 +117,7 @@ _COUNTERS = {}
 _METRIC_START = time.monotonic()
 _ROUTES = frozenset(("/api/status", "/api/frame.png", "/api/display-state",
                      "/public/state.json", "/public/layout.json", "/api/rgb",
-                     "/api/fan/curves", "/api/vm-monitor", "/api/theme"))
+                     "/api/fan/curves", "/api/vm-monitor", "/api/theme", "/api/memory"))
 
 
 def web_count(key, amount=1):
@@ -228,6 +230,23 @@ def atomic_json(path: Path, record: dict):
 
 from r1_history import History
 HISTORY = History(SHARED_DIR / "history-v1.json", atomic_json)
+
+
+def memory_settings(record=None):
+    """Controller side. Never accept a file path or write the site configuration."""
+    with MEMORY_LOCK:
+        total = read_snapshot().get("mem_total")
+        if type(total) not in (int, float) or not 0 < total <= 10000:
+            total = None
+        if record is not None:
+            if not memory_display.valid(record):
+                raise ValueError("invalid memory preference")
+            nominal = record["nominal_memory_gib"]
+            if nominal is not None and (total is None or nominal < total):
+                raise ValueError("unknown or larger system memory")
+            atomic_json(memory_display.PREFERENCE, record)
+        return {"detected_gib": total, "auto_gib": round(total) if total else None,
+                **memory_display.override()}
 
 
 def vm_monitor_settings():
@@ -345,6 +364,7 @@ def public_snapshot(*, include_vm_names=False) -> dict:
                'storage_capacity', 'bay_states', 'cpu_model', 'mem_total',
                'mem_used', 'uptime', 'fans', 'captured_at', 'freshness')
     data = {k: source[k] for k in allowed if k in source}
+    data.update(memory_display.override())
     data['storage'] = [((str(identity[0]), str(identity[1]), '****'), temp)
                        for identity, temp in source.get('storage', [])]
     data['vms'] = [(name if re.fullmatch(r'VM [0-9]+', str(name)) else 'VM --', status)
@@ -783,6 +803,10 @@ class Handler(BaseHTTPRequestHandler):
         if session is None:
             self._json(401, {"error": "login required"})
             return
+        if path == "/api/memory":
+            settings = call("memory") if REMOTE else memory_settings()
+            self._json(200, {"nominal_memory_gib": SITE.nominal_memory_gib, **settings})
+            return
         if path == "/api/history":
             cursor = parse_qs(urlsplit(self.path).query).get("after", ["0"])[0]
             if not cursor.isascii() or not cursor.isdecimal() or len(cursor)>10 or int(cursor)%60:
@@ -915,6 +939,13 @@ class Handler(BaseHTTPRequestHandler):
                     raise ValueError("invalid password request")
                 change_admin_password(body["current"], body["new"])
                 self._json(200, {"ok": True}, {"Set-Cookie": self._session_cookie("", max_age=0)})
+            elif path == "/api/memory":
+                if not memory_display.valid(body):
+                    raise ValueError("invalid memory preference")
+                settings = call("memory", body) if REMOTE else memory_settings(body)
+                if settings.get("nominal_memory_gib", -1) != body["nominal_memory_gib"]:
+                    raise ValueError("memory preference not confirmed")
+                self._json(200, {"ok": True, **settings})
             elif path == "/api/theme":
                 if not isinstance(body, dict) or set(body) != {"theme"}:
                     raise ValueError("invalid theme request")

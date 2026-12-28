@@ -45,6 +45,10 @@ def dispatch(message):
                         or not set(labels) <= {str(v) for v in allowed} | set(settings["labels"])):
                     raise ValueError("inventory changed")
                 web.atomic_json(web.vm_monitor.SELECTION_FILE, {"vmids": selection, "labels": labels})
+        case ["memory"]:
+            return web.memory_settings()
+        case ["memory", dict() as record]:
+            return web.memory_settings(record)
         case ["theme"]:
             return web.load_theme()
         case ["theme", name] if name in web.SELECTABLE_THEMES:

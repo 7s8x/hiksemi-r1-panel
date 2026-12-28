@@ -190,7 +190,21 @@
 <div id="live"><div class="displays">
 <section class="card monitor"><div class="monitorLabel"><h2>系统信息</h2></div><div id="webPanel" class="public-screen" role="img" aria-label="R1 Web 信息页只读状态"></div><p id="webPanelStatus" class="hint">正在获取只读画面…</p></section>
 <section class="card monitor"><div class="monitorLabel"><h2>风扇与灯光</h2><span class="quick">快捷控制</span></div><div class="web-fan-wrap"><div id="webFans" class="public-screen" role="img" aria-label="R1 Web 风扇状态与快捷控制"></div><div class="web-hits" id="webHits"><button id="webFanFull" class="web-fan-hit" type="button" aria-label="全速 1 分钟" title="全速 1 分钟"></button><button id="webFanHigh" class="web-fan-hit" type="button" aria-label="切换到标准曲线" title="切换到标准曲线"></button><button id="webFanLow" class="web-fan-hit" type="button" aria-label="切换到静音曲线" title="切换到静音曲线"></button><button id="webRgbBreathe" class="web-fan-hit" type="button" disabled aria-label="呼吸灯效" title="呼吸灯效"></button><button id="webRgbSteady" class="web-fan-hit" type="button" disabled aria-label="常亮灯效" title="常亮灯效"></button><button id="webRgbOff" class="web-fan-hit" type="button" disabled aria-label="关闭灯光" title="关闭灯光"></button></div></div><p id="webFansStatus" class="hint">正在获取画面与控制状态…</p></section></div>
-<aside><div class="card"><h2>风扇控制</h2><div id="fanStatus" class="status">读取中</div><div class="row"><button id="fanFull" class="danger">全速 1 分钟</button><button id="fanHigh" class="primary">标准</button><button id="fanLow" class="primary">静音</button></div><p class="hint">全速 1 分钟后自动退回进入全速前所选的标准/静音档；温度传感器异常或风扇停转时保持全速保护。</p></div>   <div class="card"><h2>RGB 灯光</h2><div id="rgbStatus" class="status">读取中</div><div class="row"><button id="rgbOff">关闭</button><button id="rgbOn">开启</button><select id="rgbMode"><option value="1">常亮</option><option value="2">彩虹</option><option value="3">呼吸</option></select><input id="rgbColor" class="color" type="color" value="#ff0000"><button id="rgbApply" class="primary">应用灯效</button></div><p id="rgbHint" class="hint">调色与新灯效需现场目视验证后开放；开关功能已验证。</p></div>   <div class="card"><h2>虚拟机监控</h2><p class="hint">勾选要显示在 Web 和实体屏「虚拟机状态」卡片中的本机虚拟机。也可全部取消，不会启动、停止或修改虚拟机。</p><div id="vmChoices" class="row" role="group" aria-label="监控的虚拟机"></div><div class="row"><button id="vmSave" class="primary" disabled>保存监控范围</button><button id="vmReload">刷新清单</button></div><div id="vmMessage" class="status" role="status"></div></div></aside></div>
+<aside><div class="card"><h2>风扇控制</h2><div id="fanStatus" class="status">读取中</div><div class="row"><button id="fanFull" class="danger">全速 1 分钟</button><button id="fanHigh" class="primary">标准</button><button id="fanLow" class="primary">静音</button></div><p class="hint">全速 1 分钟后自动退回进入全速前所选的标准/静音档；温度传感器异常或风扇停转时保持全速保护。</p></div>   <div class="card"><h2>RGB 灯光</h2><div id="rgbStatus" class="status">读取中</div><div class="row"><button id="rgbOff">关闭</button><button id="rgbOn">开启</button><select id="rgbMode"><option value="1">常亮</option><option value="2">彩虹</option><option value="3">呼吸</option></select><input id="rgbColor" class="color" type="color" value="#ff0000"><button id="rgbApply" class="primary">应用灯效</button></div><p id="rgbHint" class="hint">调色与新灯效需现场目视验证后开放；开关功能已验证。</p></div>   <div class="card"><h2>虚拟机监控</h2><p class="hint">勾选要显示在 Web 和实体屏「虚拟机状态」卡片中的本机虚拟机。也可全部取消，不会启动、停止或修改虚拟机。</p><div id="vmChoices" class="row" role="group" aria-label="监控的虚拟机"></div><div class="row"><button id="vmSave" class="primary" disabled>保存监控范围</button><button id="vmReload">刷新清单</button></div><div id="vmMessage" class="status" role="status"></div></div>
+<section class="card" aria-labelledby="memoryTitle">
+  <h2 id="memoryTitle">内存容量</h2>
+  <p id="memoryDetected" class="hint">正在读取系统内存…</p>
+  <div class="row">
+    <select id="memoryMode" aria-label="内存容量显示方式" disabled>
+      <option value="auto">自动识别</option><option value="manual">手动设置</option>
+    </select>
+    <label><input id="memoryGiB" aria-label="标称内存容量（GiB）" type="number" inputmode="numeric" min="1" max="10000" step="1" style="width:6em" disabled> GiB</label>
+  </div>
+  <p class="hint">仅调整 Web 和实体屏显示的总容量，已用内存仍按系统实测值计算。</p>
+  <div class="row"><button id="memorySave" class="primary" disabled>保存容量</button><button id="memoryReload">重新读取</button></div>
+  <div id="memoryMessage" class="status" role="status"></div>
+</section>
+</aside></div>
 <section hidden id="history"><div id="demo" role="status">正在读取历史记录…</div>
 <div class="hrow tools"><div><h2>历史趋势</h2><p id="dates"></p></div><div class="right">
 <nav aria-label="分钟统计" id="mode"><button data-v="avg">均值</button><button data-v="peak">峰值</button></nav>
@@ -233,8 +247,59 @@ function plotColor(color){const palette=document.documentElement.dataset.theme==
 function applyTheme(name){if(!themes.has(name))return;const previous=document.documentElement.dataset.theme;document.documentElement.dataset.theme=name;$('themeSelect').value=name;if(previous!==name)for(const graph of Object.keys(graphSpec))plotCurve(graph)}
 async function syncTheme(){if($('themeSelect').disabled)return;try{const response=await fetch('/api/theme',{cache:'no-store'});if(!response.ok)return;const data=await response.json();applyTheme(data.theme)}catch(_){}}
 $('themeSelect').onchange=async()=>{const select=$('themeSelect'),previous=document.documentElement.dataset.theme||'mocha';select.disabled=true;try{const data=await api('/api/theme',{theme:select.value});applyTheme(data.theme);message('配色已保存，Web 与实体屏约 15 秒内同步')}catch(error){applyTheme(previous);message(error.message,true)}finally{select.disabled=false}};
-async function login(){try{const response=await fetch('/api/login',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({password:$('password').value})});const data=await response.json();if(!response.ok)throw Error(data.error||'登录失败');csrf=data.csrf;$('password').value='';$('login').classList.add('hide');$('public').classList.add('hide');$('app').classList.remove('hide');loadVmChoices();refreshWebViews();await refresh()}catch(error){$('loginMessage').textContent=error.message}}
+async function login(){try{const response=await fetch('/api/login',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({password:$('password').value})});const data=await response.json();if(!response.ok)throw Error(data.error||'登录失败');csrf=data.csrf;$('password').value='';$('login').classList.add('hide');$('public').classList.add('hide');$('app').classList.remove('hide');loadVmChoices();loadMemory();refreshWebViews();await refresh()}catch(error){$('loginMessage').textContent=error.message}}
 $('loginButton').onclick=login;$('password').onkeydown=e=>{if(e.key==='Enter')login()};
+// Memory display preference
+const memoryMode=$('memoryMode'),memoryGiB=$('memoryGiB'),memorySave=$('memorySave'),memoryReload=$('memoryReload');
+let detectedGiB=null,autoGiB=null,memoryReady=false,memoryBusy=false;
+function memoryControls(){
+  const locked=memoryBusy||!memoryReady,auto=memoryMode.value==='auto';
+  memoryReload.disabled=memoryBusy;
+  memoryMode.disabled=locked;
+  memoryGiB.disabled=locked||auto||detectedGiB===null;
+  memorySave.disabled=locked||(!auto&&detectedGiB===null);
+  if(auto)memoryGiB.value=autoGiB??'';
+}
+memoryMode.onchange=()=>{
+  if(memoryMode.value==='manual'&&detectedGiB!==null)memoryGiB.value=Math.ceil(detectedGiB);
+  $('memoryMessage').textContent='';
+  memoryControls();
+};
+async function loadMemory(save=false){
+  if(memoryBusy)return;
+  const status=$('memoryMessage'),manual=memoryMode.value==='manual';
+  const value=manual?Number(memoryGiB.value):null;
+  if(save&&(!memoryReady||(manual&&(detectedGiB===null||!Number.isInteger(value)||value<Math.ceil(detectedGiB)||value>10000)))){
+    status.textContent=detectedGiB===null?'请重新读取系统容量':'请输入 '+Math.ceil(detectedGiB)+' 至 10000 之间的整数（GiB）';
+    return;
+  }
+  memoryBusy=true;
+  memoryControls();
+  status.textContent=save?'正在保存…':'正在读取…';
+  try{
+    const data=await api('/api/memory',save?{nominal_memory_gib:value}:undefined);
+    detectedGiB=data.detected_gib;
+    autoGiB=data.auto_gib;
+    const nominal=data.nominal_memory_gib;
+    memoryMode.value=nominal===null?'auto':'manual';
+    memoryGiB.min=detectedGiB===null?1:Math.ceil(detectedGiB);
+    memoryGiB.value=nominal??'';
+    $('memoryDetected').textContent=detectedGiB===null?'系统读数暂不可用，可恢复自动识别':
+      '系统识别 '+detectedGiB.toFixed(2)+' GiB · 当前显示 '+(nominal>=detectedGiB?nominal:autoGiB)+' GiB';
+    memoryReady=true;
+    status.textContent=save?'已保存，Web 和实体屏将在下次刷新时同步。':'';
+  }catch(error){
+    memoryReady=false;
+    $('memoryDetected').textContent='当前设置待确认';
+    status.textContent=save?'保存结果未确认，请重新读取。':'读取失败，请重试。';
+  }finally{
+    memoryBusy=false;
+    memoryControls();
+  }
+}
+memorySave.onclick=()=>loadMemory(true);
+memoryReload.onclick=()=>loadMemory();
+
 let vmDraftRows=[];
 function showVmChoices(data){
   const list=$('vmChoices'), selected=new Set(data.selected), available=new Set(data.vmids);
@@ -529,7 +594,7 @@ async function refresh(){if(refreshing)return;refreshing=true;try{const epoch=cu
 }
 if(panel&&!$('brightness').matches(':active')){$('brightness').value=panel.brightness;$('brightnessValue').textContent=panel.brightness+'%'}updateMirror(panel,Math.max(0,Date.now()-started));const fan=data.fan;const modeLabel={'full':'全速','high':'标准','low':'静音'}[fan.mode]||'未知';$('fanStatus').textContent=fan.live?`当前 ${modeLabel} · 机箱 ${outputPercent(fan.pwm2??fan.pwm)}% / CPU ${outputPercent(fan.pwm3??fan.pwm)}%${fan.remaining?` · 剩余 ${fan.remaining} 秒`:''}`:'温控服务离线';for(const id of ['fanFull','fanHigh','fanLow','webFanFull','webFanHigh','webFanLow'])$(id).disabled=!fan.live;syncProfiles(data,epoch);verified=data.rgb_color_enabled;updateWebRgbButtons();$('rgbMode').disabled=!verified;$('rgbColor').disabled=!verified;$('rgbApply').disabled=!verified;$('rgbHint').textContent=verified?'常亮、呼吸、彩虹和颜色已在本机实测；调色后点击“应用灯效”。':'调色与新灯效需现场目视验证后开放；开关功能已验证。';if(Date.now()-rgbRefreshed>=15000){const r=await api('/api/rgb');rgb=r.rgb;rgbRefreshed=Date.now()}$('rgbStatus').textContent=`当前 ${['关闭','常亮','彩虹','呼吸'][rgb[0]]||'未知'} · RGB(${rgb.slice(1).join(', ')})`;if(!rgbDraftDirty)$('rgbColor').value='#'+rgb.slice(1).map(v=>v.toString(16).padStart(2,'0')).join('');}catch(e){clearMirror();if(e.message==='login required'){location.reload();return}message(e.message,true)}finally{refreshing=false}}
 setInterval(()=>{if(!$('app').classList.contains('hide')&&!document.hidden)refresh()},1500);
-api('/api/status').then(data=>{if(!$('app').classList.contains('hide'))return;csrf=data.csrf;syncProfiles(data,0);$('public').classList.add('hide');$('login').classList.add('hide');$('app').classList.remove('hide');loadVmChoices();refreshWebViews();refresh()}).catch(()=>{});
+api('/api/status').then(data=>{if(!$('app').classList.contains('hide'))return;csrf=data.csrf;syncProfiles(data,0);$('public').classList.add('hide');$('login').classList.add('hide');$('app').classList.remove('hide');loadVmChoices();loadMemory();refreshWebViews();refresh()}).catch(()=>{});
 
 const resumeHistory=(()=>{
 

@@ -3,6 +3,7 @@ import time
 
 from r1_svg_painter import paint_svg
 import r1_theme
+import r1_memory_display
 from r1_web_views import information_values, fan_values, render_values, view_template
 
 
@@ -16,7 +17,10 @@ class DisplayRefresh:
         try:
             parts = view_template(view)
             theme = r1_theme.load_theme()
-            values = fan_values(data) if view == 'fans' else information_values(data)
+            if view == 'fans':
+                values = fan_values(data)
+            else:
+                values = information_values({**data, **r1_memory_display.override()})
             freshness = data.get('freshness') or {}
             status = (freshness.get('valid'), tuple(sorted((freshness.get('groups') or {}).items())))
             # Compare the exact strings substituted in the template, including RGB.
